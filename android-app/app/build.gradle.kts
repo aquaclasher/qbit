@@ -9,11 +9,14 @@ android {
     compileSdk = 34
 
     defaultConfig {
+        val mochiVersionName = System.getenv("MOCHI_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "2.7.1"
+        val mochiVersionCode = System.getenv("MOCHI_VERSION_CODE")?.toIntOrNull() ?: 20701
+
         applicationId = "com.mochi.companion"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = mochiVersionCode
+        versionName = mochiVersionName
 
         vectorDrawables {
             useSupportLibrary = true

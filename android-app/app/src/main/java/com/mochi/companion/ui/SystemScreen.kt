@@ -100,7 +100,7 @@ fun SystemScreen(vm: MochiViewModel) {
                         value = repoInp,
                         onValueChange = { repoInp = it },
                         label = { Text("Public GitHub Repo (owner/repo)") },
-                        placeholder = { Text("e.g. username/mochi-companion") },
+                        placeholder = { Text("e.g. aquaclasher/qbit") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )

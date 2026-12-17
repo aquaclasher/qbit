@@ -760,10 +760,35 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             if (item.type == VaultItemType.STICKER) {
                 val f = vault.loadStickerFrame(item.id) ?: return@launch
+                val stickerBmp = OledImageConverter.frameToPreviewBitmap(
+                    f,
+                    onColor = android.graphics.Color.WHITE,
+                    offColor = android.graphics.Color.BLACK
+                )
                 withContext(Dispatchers.Main) {
-                    pushUndoCheckpoint()
+                    reprocessJob?.cancel()
+                    sourceBitmap?.recycle()
+                    sourceBitmap = stickerBmp
+                    hasSourceImage = true
+                    clearUndo()
+                    convertParams = ConvertParams(
+                        algo = OledAlgo.OTSU_HARD,
+                        fitCover = false,
+                        zoom = 1f,
+                        panX = 0f,
+                        panY = 0f,
+                        rotationDeg = 0f,
+                        brightness = 0f,
+                        contrast = 1f,
+                        gamma = 1f,
+                        sharpen = 0f,
+                        localContrast = 0f,
+                        thresholdOffset = 0f,
+                        despeckle = false,
+                        thicken = false,
+                        invert = false
+                    )
                     currentFrame = f
-                    hasSourceImage = false
                     frameRev++
                     if (connected) {
                         sendStudioFrameToMochi()

@@ -31,6 +31,9 @@ local.properties
 secrets.h
 .env
 .env.*
+*.jks
+*.keystore
+keystore.properties
 
 # Python & OS clutter
 __pycache__/

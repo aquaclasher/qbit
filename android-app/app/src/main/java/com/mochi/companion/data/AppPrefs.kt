@@ -14,10 +14,16 @@ class AppPrefs(context: Context) {
         }
 
     var githubRepo: String
-        get() = prefs.getString("github_repo", "") ?: ""
+        get() = prefs.getString("github_repo", DEFAULT_GITHUB_REPO)
+            ?.trim()?.ifEmpty { DEFAULT_GITHUB_REPO } ?: DEFAULT_GITHUB_REPO
         set(value) {
-            prefs.edit().putString("github_repo", value.trim()).apply()
+            val cleaned = value.trim().ifEmpty { DEFAULT_GITHUB_REPO }
+            prefs.edit().putString("github_repo", cleaned).apply()
         }
+
+    companion object {
+        const val DEFAULT_GITHUB_REPO = "aquaclasher/qbit"
+    }
 
     var autoCheckUpdates: Boolean
         get() = prefs.getBoolean("auto_check_updates", true)
