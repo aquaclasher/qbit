@@ -1,0 +1,948 @@
+package com.mochi.companion.ui
+
+import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.mochi.companion.data.AppPrefs
+import com.mochi.companion.data.DiscoveredDevice
+import com.mochi.companion.data.GitHubUpdater
+import com.mochi.companion.data.MochiClient
+import com.mochi.companion.data.MochiDiscovery
+import com.mochi.companion.data.MochiStatus
+import com.mochi.companion.data.OledTint
+import com.mochi.companion.data.ReleaseInfo
+import com.mochi.companion.data.VaultItem
+import com.mochi.companion.data.VaultItemType
+import com.mochi.companion.data.VaultStorage
+import com.mochi.companion.imaging.ConvertParams
+import com.mochi.companion.imaging.ImagePreset
+import com.mochi.companion.imaging.MediaFrameExtractor
+import com.mochi.companion.imaging.OledAlgo
+import com.mochi.companion.imaging.OledImageConverter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class MochiViewModel(app: Application) : AndroidViewModel(app) {
+    private val prefs = AppPrefs(app)
+    private val client = MochiClient()
+    private val discovery = MochiDiscovery(app)
+    private val vault = VaultStorage(app)
+    private val updater = GitHubUpdater()
+
+    var host by mutableStateOf(prefs.host)
+        private set
+    var savedHosts by mutableStateOf(prefs.getSavedHosts())
+        private set
+    var connected by mutableStateOf(false)
+        private set
+    var status by mutableStateOf(MochiStatus())
+        private set
+    var discoveredDevices by mutableStateOf<List<DiscoveredDevice>>(emptyList())
+        private set
+    var isDiscovering by mutableStateOf(false)
+        private set
+    var toastMessage by mutableStateOf<String?>(null)
+        private set
+    var oledTint by mutableStateOf(prefs.oledTint)
+        private set
+
+    // Image Studio state
+    var hasSourceImage by mutableStateOf(false)
+        private set
+    private var sourceBitmap: Bitmap? = null
+    var convertParams by mutableStateOf(ConvertParams())
+        private set
+    var currentFrame by mutableStateOf(OledImageConverter.blankFrame())
+        private set
+    var frameRev by mutableIntStateOf(0)
+        private set
+    private val undoStack = ArrayDeque<ByteArray>()
+    var canUndo by mutableStateOf(false)
+        private set
+
+    // Video / GIF Streamer & Vault state
+    private var sourceVideoFrames: List<Bitmap> = emptyList()
+    private var vaultClipFrames: List<ByteArray> = emptyList()
+    var activeClipFrameCount by mutableIntStateOf(0)
+        private set
+    var activeStreamPreviewFrame by mutableStateOf(OledImageConverter.blankFrame())
+        private set
+    var streamPreviewRev by mutableIntStateOf(0)
+        private set
+    var clipFps by mutableIntStateOf(12)
+        private set
+    var streamAlgo by mutableStateOf(OledAlgo.BAYER_4X4)
+        private set
+    var streamLoop by mutableStateOf(true)
+        private set
+    var trimStart by mutableFloatStateOf(0f)
+        private set
+    var trimEnd by mutableFloatStateOf(1f)
+        private set
+    var isExtracting by mutableStateOf(false)
+        private set
+    var extractProgress by mutableFloatStateOf(0f)
+        private set
+    var isStreaming by mutableStateOf(false)
+        private set
+    var streamPreviewIndex by mutableIntStateOf(0)
+        private set
+    var streamConvertParams by mutableStateOf(
+        ConvertParams(
+            algo = OledAlgo.BAYER_4X4,
+            fitCover = true,
+            contrast = 1.22f,
+            sharpen = 0.40f,
+            localContrast = 0.30f,
+            despeckle = false
+        )
+    )
+        private set
+    var streamTrimFpsDirty by mutableStateOf(false)
+        private set
+    var vaultItems by mutableStateOf(vault.loadAll())
+        private set
+    private var lastMediaUri: Uri? = null
+
+    // GitHub Updater & OTA state
+    var githubRepo by mutableStateOf(prefs.githubRepo)
+        private set
+    var autoCheckUpdates by mutableStateOf(prefs.autoCheckUpdates)
+        private set
+    var isCheckingUpdate by mutableStateOf(false)
+        private set
+    var releaseInfo by mutableStateOf<ReleaseInfo?>(null)
+        private set
+    var updateProgress by mutableFloatStateOf(-1f)
+        private set
+    var updateStatusText by mutableStateOf("Idle")
+        private set
+
+    private var streamJob: Job? = null
+    private var previewTickJob: Job? = null
+    private var reprocessJob: Job? = null
+    private var streamPreviewJob: Job? = null
+    private var consecutivePollFailures = 0
+    private var isAppForeground = true
+    private var lastGazeSentMs = 0L
+
+    init {
+        startStatusPolling()
+        startPreviewTicker()
+        if (autoCheckUpdates && githubRepo.isNotBlank()) {
+            checkForUpdates(silent = true)
+        }
+    }
+
+    fun setAppForeground(foreground: Boolean) {
+        val wasForeground = isAppForeground
+        isAppForeground = foreground
+        if (!foreground) {
+            stopStreaming()
+        } else if (!wasForeground) {
+            viewModelScope.launch {
+                val res = client.fetchStatus(host)
+                if (res.isSuccess) {
+                    consecutivePollFailures = 0
+                    status = res.getOrThrow()
+                    connected = true
+                }
+            }
+        }
+    }
+
+    private fun startStatusPolling() {
+        viewModelScope.launch {
+            while (isActive) {
+                if (!isAppForeground) {
+                    delay(1000L)
+                    continue
+                }
+                val res = client.fetchStatus(host)
+                if (res.isSuccess) {
+                    consecutivePollFailures = 0
+                    status = res.getOrThrow()
+                    connected = true
+                } else {
+                    consecutivePollFailures++
+                    if (consecutivePollFailures >= 3) {
+                        connected = false
+                    }
+                }
+                delay(if (isStreaming) 4000L else 1500L)
+            }
+        }
+    }
+
+    private fun startPreviewTicker() {
+        previewTickJob?.cancel()
+        previewTickJob = viewModelScope.launch {
+            while (isActive) {
+                val count = activeClipFrameCount
+                if (!isStreaming && count > 0) {
+                    val nextIdx = (streamPreviewIndex + 1) % count
+                    streamPreviewIndex = nextIdx
+                    val frameBytes = if (nextIdx < sourceVideoFrames.size) {
+                        val bmp = sourceVideoFrames[nextIdx]
+                        val snap = streamConvertParams
+                        withContext(Dispatchers.Default) {
+                            if (!bmp.isRecycled) OledImageConverter.convert(bmp, snap)
+                            else activeStreamPreviewFrame
+                        }
+                    } else if (nextIdx < vaultClipFrames.size) {
+                        vaultClipFrames[nextIdx]
+                    } else null
+
+                    if (frameBytes != null) {
+                        activeStreamPreviewFrame = frameBytes
+                        streamPreviewRev++
+                    }
+                    delay((1000L / clipFps.coerceIn(4, 22)).coerceAtLeast(45L))
+                } else {
+                    delay(200L)
+                }
+            }
+        }
+    }
+
+    fun showToast(msg: String) {
+        toastMessage = msg
+    }
+
+    fun clearToast() {
+        toastMessage = null
+    }
+
+    fun setTargetHost(newHost: String) {
+        val clean = newHost.trim().removePrefix("http://").removePrefix("https://").trimEnd('/')
+        if (clean.isEmpty()) return
+        prefs.host = clean
+        host = clean
+        savedHosts = prefs.getSavedHosts()
+        client.invalidateUdpHostCache()
+        consecutivePollFailures = 0
+        refreshStatusNow()
+    }
+
+    fun refreshStatusNow() {
+        viewModelScope.launch {
+            val res = client.fetchStatus(host)
+            if (res.isSuccess) {
+                consecutivePollFailures = 0
+                status = res.getOrThrow()
+                connected = true
+            } else {
+                consecutivePollFailures = 3
+                connected = false
+                showToast("Offline: could not reach $host")
+            }
+        }
+    }
+
+    fun setOledDisplayTint(tint: OledTint) {
+        oledTint = tint
+        prefs.oledTint = tint
+    }
+
+    fun startLanDiscovery() {
+        discoveredDevices = emptyList()
+        isDiscovering = true
+        discovery.startDiscovery(
+            onFound = { dev ->
+                viewModelScope.launch {
+                    val cur = discoveredDevices.toMutableList()
+                    if (cur.none { it.host == dev.host && it.serviceName == dev.serviceName }) {
+                        // Float "mochi" mDNS matches to top
+                        if (dev.serviceName.contains("mochi", ignoreCase = true)) {
+                            cur.add(0, dev)
+                        } else {
+                            cur.add(dev)
+                        }
+                        discoveredDevices = cur
+                    }
+                }
+            },
+            onError = { msg ->
+                viewModelScope.launch {
+                    isDiscovering = false
+                    showToast(msg)
+                }
+            }
+        )
+        viewModelScope.launch {
+            delay(8000)
+            stopLanDiscovery()
+        }
+    }
+
+    fun stopLanDiscovery() {
+        discovery.stopDiscovery()
+        isDiscovering = false
+    }
+
+    // ---- Controller & Arcade Calls ----
+
+    fun setEmotion(id: Int) = firePost("/api/emotion", mapOf("id" to id.toString()))
+
+    fun doAction(type: String) = firePost("/api/action", mapOf("type" to type))
+
+    fun sendGaze(x: Float, y: Float, force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastGazeSentMs < 65L) return
+        lastGazeSentMs = now
+        viewModelScope.launch {
+            client.postForm(
+                host,
+                "/api/gaze",
+                mapOf("x" to "%.2f".format(x), "y" to "%.2f".format(y))
+            )
+        }
+    }
+
+    fun centerGaze() = firePost("/api/gaze", mapOf("center" to "1"))
+
+    fun joyTap() {
+        if (status.modeId in 2..7) {
+            gameCmd("tap")
+        } else {
+            doAction("tap")
+        }
+    }
+
+    fun sendBanner(msg: String, durationMs: Int, dockRight: Boolean) {
+        val clean = msg.trim()
+        if (clean.isEmpty()) return
+        firePost(
+            "/api/banner",
+            mapOf(
+                "msg" to clean,
+                "ms" to durationMs.toString(),
+                "right" to if (dockRight) "1" else "0"
+            ),
+            okToast = "Speech bubble sent!"
+        )
+    }
+
+    fun playMacro(id: Int) = firePost("/api/macro", mapOf("id" to id.toString()), "Macro started!")
+
+    fun startPomodoro(minutes: Int) = firePost("/api/pomodoro", mapOf("min" to minutes.toString()))
+
+    fun gameCmd(mode: String) = firePost("/api/game", mapOf("mode" to mode))
+
+    fun toggleClock(open: Boolean) {
+        firePost("/api/clock", mapOf("open" to if (open) "1" else "0"))
+    }
+
+    fun saveIdentity(botName: String, userName: String) {
+        firePost(
+            "/api/identity",
+            mapOf("botName" to botName.trim(), "userName" to userName.trim()),
+            "Names saved!"
+        )
+    }
+
+    fun calibrateImu() = firePost("/api/calibrate", emptyMap(), "IMU calibrated!")
+
+    fun updateSettings(params: Map<String, String>) {
+        firePost("/api/settings", params, "Settings saved")
+    }
+
+    fun saveWifi(ssid: String, pass: String) {
+        if (ssid.trim().isEmpty()) {
+            showToast("Enter Wi-Fi SSID")
+            return
+        }
+        firePost("/api/wifi", mapOf("ssid" to ssid.trim(), "pass" to pass), "Saved Wi-Fi — rebooting Mochi...")
+    }
+
+    fun resetWifi() = firePost("/api/wifi/reset", emptyMap(), "Reset to MochiBot-Setup AP")
+
+    private fun firePost(path: String, params: Map<String, String>, okToast: String? = null) {
+        viewModelScope.launch {
+            val res = client.postForm(host, path, params)
+            if (res.isSuccess) {
+                if (okToast != null) showToast(okToast)
+                client.fetchStatus(host).onSuccess {
+                    consecutivePollFailures = 0
+                    status = it
+                    connected = true
+                }
+            } else {
+                showToast(res.exceptionOrNull()?.message ?: "Request failed")
+            }
+        }
+    }
+
+    // ---- Image Studio Engine ----
+
+    fun loadImageFromUri(uri: Uri) {
+        viewModelScope.launch {
+            val bmp = withContext(Dispatchers.IO) {
+                runCatching {
+                    val app = getApplication<Application>()
+                    @Suppress("DEPRECATION")
+                    val raw = if (Build.VERSION.SDK_INT >= 28) {
+                        val src = ImageDecoder.createSource(app.contentResolver, uri)
+                        ImageDecoder.decodeBitmap(src) { decoder, _, _ ->
+                            decoder.isMutableRequired = true
+                            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                        }
+                    } else {
+                        MediaStore.Images.Media.getBitmap(app.contentResolver, uri)
+                    }
+                    // Downscale huge camera images cleanly to max 1024px edge before live tuning
+                    val maxDim = 1024
+                    if (raw.width > maxDim || raw.height > maxDim) {
+                        val scale = maxDim.toFloat() / maxOf(raw.width, raw.height).toFloat()
+                        Bitmap.createScaledBitmap(
+                            raw,
+                            (raw.width * scale).toInt().coerceAtLeast(1),
+                            (raw.height * scale).toInt().coerceAtLeast(1),
+                            true
+                        ).also { raw.recycle() }
+                    } else {
+                        raw
+                    }
+                }.getOrNull()
+            }
+            if (bmp == null) {
+                showToast("Could not decode image")
+                return@launch
+            }
+            sourceBitmap?.recycle()
+            sourceBitmap = bmp
+            hasSourceImage = true
+            clearUndo()
+            convertParams = ConvertParams.fromPreset(ImagePreset.PORTRAIT)
+            reprocessImage()
+        }
+    }
+
+    fun updateConvertParams(transform: (ConvertParams) -> ConvertParams) {
+        convertParams = transform(convertParams)
+        if (sourceBitmap != null) {
+            clearUndo()
+            reprocessImage()
+        }
+    }
+
+    fun applyImagePreset(preset: ImagePreset) {
+        convertParams = ConvertParams.fromPreset(preset, convertParams)
+        if (sourceBitmap != null) {
+            clearUndo()
+            reprocessImage()
+        }
+    }
+
+    private fun reprocessImage() {
+        val src = sourceBitmap ?: return
+        reprocessJob?.cancel()
+        reprocessJob = viewModelScope.launch {
+            delay(20)
+            val paramsSnap = convertParams
+            val frame = withContext(Dispatchers.Default) {
+                OledImageConverter.convert(src, paramsSnap)
+            }
+            currentFrame = frame
+            frameRev++
+        }
+    }
+
+    fun pushUndoCheckpoint() {
+        if (undoStack.size >= 15) undoStack.removeFirst()
+        undoStack.addLast(currentFrame.copyOf())
+        canUndo = true
+    }
+
+    fun paintPixel(px: Int, py: Int, drawWhite: Boolean, radius: Int) {
+        currentFrame = OledImageConverter.applyBrush(currentFrame, px, py, drawWhite, radius)
+        frameRev++
+    }
+
+    fun undoPixelEdit() {
+        if (undoStack.isEmpty()) return
+        currentFrame = undoStack.removeLast()
+        canUndo = undoStack.isNotEmpty()
+        frameRev++
+    }
+
+    fun invertCurrentFrame() {
+        pushUndoCheckpoint()
+        currentFrame = OledImageConverter.invertFrame(currentFrame)
+        frameRev++
+    }
+
+    fun clearStudioCanvas() {
+        pushUndoCheckpoint()
+        sourceBitmap?.recycle()
+        sourceBitmap = null
+        hasSourceImage = false
+        currentFrame = OledImageConverter.blankFrame()
+        frameRev++
+    }
+
+    private fun clearUndo() {
+        undoStack.clear()
+        canUndo = false
+    }
+
+    fun sendStudioFrameToMochi() {
+        stopStreaming()
+        viewModelScope.launch {
+            val res = client.sendBitmapXbm(host, currentFrame)
+            if (res.isSuccess) showToast("Shown on OLED!")
+            else showToast(res.exceptionOrNull()?.message ?: "Failed to send")
+        }
+    }
+
+    fun clearMochiOled() {
+        stopStreaming()
+        viewModelScope.launch {
+            client.clearBitmap(host)
+            showToast("Returned to Face")
+        }
+    }
+
+    fun saveStudioStickerToVault(name: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            vault.saveSticker(name, currentFrame)
+            val all = vault.loadAll()
+            withContext(Dispatchers.Main) {
+                vaultItems = all
+                showToast("Saved sticker to Vault!")
+            }
+        }
+    }
+
+    // ---- Video / GIF Streamer & Vault ----
+
+    fun hasLoadedMediaSource(): Boolean = lastMediaUri != null
+
+    fun hasTransformableSource(): Boolean = sourceVideoFrames.isNotEmpty()
+
+    private suspend fun replaceVideoFrames(newSource: List<Bitmap>, newVault: List<ByteArray>) {
+        streamJob?.cancelAndJoin()
+        streamJob = null
+        isStreaming = false
+        previewTickJob?.cancelAndJoin()
+        previewTickJob = null
+        streamPreviewJob?.cancelAndJoin()
+        streamPreviewJob = null
+
+        val old = sourceVideoFrames
+        sourceVideoFrames = newSource
+        vaultClipFrames = newVault
+        activeClipFrameCount = if (newSource.isNotEmpty()) newSource.size else newVault.size
+        streamPreviewIndex = 0
+
+        old.forEach { bmp ->
+            if (!bmp.isRecycled) bmp.recycle()
+        }
+
+        if (newSource.isNotEmpty()) {
+            val snap = streamConvertParams
+            activeStreamPreviewFrame = withContext(Dispatchers.Default) {
+                OledImageConverter.convert(newSource[0], snap)
+            }
+            streamPreviewRev++
+        } else if (newVault.isNotEmpty()) {
+            activeStreamPreviewFrame = newVault[0]
+            streamPreviewRev++
+        } else {
+            activeStreamPreviewFrame = OledImageConverter.blankFrame()
+            streamPreviewRev++
+        }
+        startPreviewTicker()
+    }
+
+    fun loadMediaUri(uri: Uri) {
+        lastMediaUri = uri
+        streamTrimFpsDirty = false
+        extractClipFromLastUri()
+    }
+
+    fun updateStreamTransform(transform: (ConvertParams) -> ConvertParams) {
+        val next = transform(streamConvertParams)
+        streamConvertParams = next
+        streamAlgo = next.algo
+        val srcList = sourceVideoFrames
+        if (srcList.isEmpty()) return
+        val idx = streamPreviewIndex.coerceIn(0, srcList.lastIndex)
+        val bmp = srcList[idx]
+        if (bmp.isRecycled) return
+
+        streamPreviewJob?.cancel()
+        streamPreviewJob = viewModelScope.launch {
+            delay(16)
+            val snap = streamConvertParams
+            val frame = withContext(Dispatchers.Default) {
+                if (!bmp.isRecycled) OledImageConverter.convert(bmp, snap) else null
+            }
+            if (frame != null) {
+                activeStreamPreviewFrame = frame
+                streamPreviewRev++
+            }
+        }
+    }
+
+    fun updateStreamConfig(
+        fps: Int = clipFps,
+        algo: OledAlgo = streamAlgo,
+        loop: Boolean = streamLoop,
+        tStart: Float = trimStart,
+        tEnd: Float = trimEnd,
+        reextract: Boolean = false
+    ) {
+        val fpsChanged = (fps.coerceIn(4, 22) != clipFps)
+        val trimChanged = (kotlin.math.abs(tStart - trimStart) > 0.01f || kotlin.math.abs(tEnd - trimEnd) > 0.01f)
+        clipFps = fps.coerceIn(4, 22)
+        streamAlgo = algo
+        streamLoop = loop
+        trimStart = tStart.coerceIn(0f, 0.9f)
+        trimEnd = tEnd.coerceIn(trimStart + 0.05f, 1.0f)
+        streamConvertParams = streamConvertParams.copy(
+            algo = algo,
+            despeckle = algo != OledAlgo.BAYER_4X4 && algo != OledAlgo.BAYER_8X8
+        )
+        if (reextract && lastMediaUri != null) {
+            extractClipFromLastUri()
+        } else {
+            if ((fpsChanged || trimChanged) && lastMediaUri != null) {
+                streamTrimFpsDirty = true
+            }
+            updateStreamTransform { it.copy(algo = algo, despeckle = algo != OledAlgo.BAYER_4X4 && algo != OledAlgo.BAYER_8X8) }
+        }
+    }
+
+    private fun extractClipFromLastUri() {
+        val uri = lastMediaUri ?: return
+        if (isExtracting) return
+        stopStreaming()
+        isExtracting = true
+        extractProgress = 0f
+        viewModelScope.launch {
+            val res = MediaFrameExtractor.extractSourceFrames(
+                context = getApplication(),
+                uri = uri,
+                fps = clipFps,
+                trimStartFrac = trimStart,
+                trimEndFrac = trimEnd,
+                onProgress = { p -> extractProgress = p }
+            )
+            isExtracting = false
+            res.onSuccess { clip ->
+                replaceVideoFrames(newSource = clip.frames, newVault = emptyList())
+                streamTrimFpsDirty = false
+                showToast("Ready: ${clip.frames.size} frames @ ${clip.fps} FPS (live pan/zoom)")
+            }.onFailure { err ->
+                showToast("Decode error: ${err.message}")
+            }
+        }
+    }
+
+    fun startStreamingClip() {
+        val total = activeClipFrameCount
+        if (total == 0) {
+            showToast("Pick a Video/GIF or Clip first")
+            return
+        }
+        if (!connected) {
+            showToast("Connect to Mochi over Wi-Fi to stream")
+            return
+        }
+        streamJob?.cancel()
+        isStreaming = true
+        val srcSnap = sourceVideoFrames
+        val vaultSnap = vaultClipFrames
+        val fpsSnapshot = clipFps.coerceIn(4, 22)
+        val udpPort = status.udpPort.takeIf { it > 0 } ?: 4210
+        val loop = streamLoop
+        val useBuffered = GitHubUpdater.isAtLeastSemver(status.fw, "2.7.1")
+
+        streamJob = viewModelScope.launch {
+            var idx = 0
+            var seq = 0
+            val periodMs = (1000L / fpsSnapshot).coerceAtLeast(40L)
+            while (isActive && isStreaming) {
+                val t0 = System.currentTimeMillis()
+                val frameBytes = if (idx < srcSnap.size) {
+                    val bmp = srcSnap[idx]
+                    val snap = streamConvertParams
+                    withContext(Dispatchers.Default) {
+                        if (!bmp.isRecycled) OledImageConverter.convert(bmp, snap)
+                        else activeStreamPreviewFrame
+                    }
+                } else {
+                    vaultSnap.getOrElse(idx) { activeStreamPreviewFrame }
+                }
+                client.sendUdpFrame(
+                    host = host,
+                    port = udpPort,
+                    frame1024 = frameBytes,
+                    fps = fpsSnapshot,
+                    seq = seq++,
+                    useBufferedHeader = useBuffered
+                )
+                activeStreamPreviewFrame = frameBytes
+                streamPreviewIndex = idx
+                streamPreviewRev++
+                idx++
+                if (idx >= total) {
+                    if (loop) idx = 0 else break
+                }
+                val spent = System.currentTimeMillis() - t0
+                val sleepMs = (periodMs - spent).coerceAtLeast(5L)
+                delay(sleepMs)
+            }
+            if (isStreaming) {
+                stopStreaming()
+            }
+        }
+    }
+
+    fun stopStreaming() {
+        val wasStreaming = isStreaming
+        isStreaming = false
+        streamJob?.cancel()
+        streamJob = null
+        if (wasStreaming) {
+            val udpPort = status.udpPort.takeIf { it > 0 } ?: 4210
+            viewModelScope.launch {
+                client.sendUdpStop(host, udpPort)
+            }
+        }
+    }
+
+    fun saveActiveClipToVault(name: String) {
+        if (activeClipFrameCount == 0) return
+        val srcSnap = sourceVideoFrames
+        val vaultSnap = vaultClipFrames
+        val paramsSnap = streamConvertParams
+        val fpsSnap = clipFps
+        viewModelScope.launch {
+            val encodedFrames: List<ByteArray> = withContext(Dispatchers.Default) {
+                if (srcSnap.isNotEmpty()) {
+                    srcSnap.filter { !it.isRecycled }.map { bmp ->
+                        OledImageConverter.convert(bmp, paramsSnap)
+                    }
+                } else {
+                    vaultSnap
+                }
+            }
+            if (encodedFrames.isEmpty()) return@launch
+            withContext(Dispatchers.IO) {
+                vault.saveClip(name, fpsSnap, encodedFrames)
+                val all = vault.loadAll()
+                withContext(Dispatchers.Main) {
+                    vaultItems = all
+                    showToast("Clip saved to Vault!")
+                }
+            }
+        }
+    }
+
+    fun openVaultItem(item: VaultItem) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (item.type == VaultItemType.STICKER) {
+                val f = vault.loadStickerFrame(item.id) ?: return@launch
+                withContext(Dispatchers.Main) {
+                    pushUndoCheckpoint()
+                    currentFrame = f
+                    hasSourceImage = false
+                    frameRev++
+                    if (connected) {
+                        sendStudioFrameToMochi()
+                    } else {
+                        showToast("Loaded sticker offline (${item.name})")
+                    }
+                }
+            } else {
+                val pair = vault.loadClipFrames(item.id) ?: return@launch
+                withContext(Dispatchers.Main) {
+                    lastMediaUri = null
+                    streamTrimFpsDirty = false
+                    clipFps = pair.first
+                    replaceVideoFrames(newSource = emptyList(), newVault = pair.second)
+                    if (connected) {
+                        startStreamingClip()
+                    } else {
+                        showToast("Loaded clip offline (${pair.second.size} frames)")
+                    }
+                }
+            }
+        }
+    }
+
+    fun deleteVaultItem(item: VaultItem) {
+        viewModelScope.launch(Dispatchers.IO) {
+            vault.delete(item)
+            val all = vault.loadAll()
+            withContext(Dispatchers.Main) {
+                vaultItems = all
+            }
+        }
+    }
+
+    // ---- GitHub Auto-Updater & Dual OTA ----
+
+    fun updateGithubConfig(repo: String, autoCheck: Boolean) {
+        githubRepo = repo.trim()
+        autoCheckUpdates = autoCheck
+        prefs.githubRepo = githubRepo
+        prefs.autoCheckUpdates = autoCheck
+    }
+
+    fun checkForUpdates(silent: Boolean = false) {
+        if (githubRepo.isBlank()) {
+            if (!silent) showToast("Set GitHub owner/repo first")
+            return
+        }
+        isCheckingUpdate = true
+        updateStatusText = "Checking GitHub Releases..."
+        viewModelScope.launch {
+            val res = updater.checkLatestRelease(githubRepo, status.fw)
+            isCheckingUpdate = false
+            res.onSuccess { info ->
+                releaseInfo = info
+                updateStatusText = when {
+                    info.hasAppUpdate && info.hasFirmwareUpdate ->
+                        "Update ${info.tagName}: App + ESP32 FW ready!"
+                    info.hasAppUpdate ->
+                        "App update ${info.tagName} available!"
+                    info.hasFirmwareUpdate ->
+                        "ESP32 Firmware ${info.tagName} available!"
+                    else ->
+                        "Up to date (${info.tagName})"
+                }
+                if (!silent && (info.hasAppUpdate || info.hasFirmwareUpdate)) {
+                    showToast(updateStatusText)
+                }
+            }.onFailure { err ->
+                updateStatusText = err.message ?: "Update check failed"
+                if (!silent) showToast(updateStatusText)
+            }
+        }
+    }
+
+    fun installRemoteApkUpdate() {
+        val info = releaseInfo ?: return
+        val url = info.apkUrl ?: run {
+            showToast("No .apk asset in ${info.tagName}")
+            return
+        }
+        viewModelScope.launch {
+            updateProgress = 0f
+            updateStatusText = "Downloading ${info.apkName ?: "APK"}..."
+            val res = updater.downloadAndInstallApk(
+                context = getApplication(),
+                apkUrl = url,
+                apkName = info.apkName ?: "MochiCompanion.apk",
+                onProgress = { p -> updateProgress = p }
+            )
+            updateProgress = -1f
+            res.onSuccess {
+                updateStatusText = "Opening Android installer..."
+            }.onFailure { err ->
+                updateStatusText = "APK install error: ${err.message}"
+                showToast(updateStatusText)
+            }
+        }
+    }
+
+    fun flashRemoteFirmwareOta() {
+        val info = releaseInfo ?: return
+        val url = info.fwBinUrl ?: run {
+            showToast("No .bin asset in ${info.tagName}")
+            return
+        }
+        if (!connected) {
+            showToast("Connect to Mochi before flashing OTA")
+            return
+        }
+        viewModelScope.launch {
+            updateProgress = 0f
+            updateStatusText = "Downloading ${info.fwBinName ?: "firmware.bin"}..."
+            val bytesRes = updater.downloadBytes(url) { p -> updateProgress = p * 0.45f }
+            val bytes = bytesRes.getOrElse { err ->
+                updateProgress = -1f
+                updateStatusText = err.message ?: "Download failed"
+                showToast(updateStatusText)
+                return@launch
+            }
+            updateStatusText = "Flashing Mochi wirelessly..."
+            val otaRes = client.uploadOtaFirmware(
+                host = host,
+                bytes = bytes,
+                fileName = info.fwBinName ?: "mochi-firmware.bin",
+                onProgress = { p -> updateProgress = 0.45f + p * 0.55f }
+            )
+            updateProgress = -1f
+            otaRes.onSuccess {
+                updateStatusText = "OTA complete! Mochi is rebooting..."
+                showToast("ESP32 updated & rebooting!")
+            }.onFailure { err ->
+                updateStatusText = "OTA error: ${err.message}"
+                showToast(updateStatusText)
+            }
+        }
+    }
+
+    fun flashLocalFirmwareOta(uri: Uri) {
+        if (!connected) {
+            showToast("Connect to Mochi before flashing OTA")
+            return
+        }
+        viewModelScope.launch {
+            updateProgress = 0f
+            updateStatusText = "Reading firmware binary..."
+            val bytes = withContext(Dispatchers.IO) {
+                getApplication<Application>().contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            }
+            if (bytes == null || bytes.isEmpty()) {
+                updateProgress = -1f
+                showToast("Failed to read .bin file")
+                return@launch
+            }
+            updateStatusText = "Flashing Mochi wirelessly..."
+            val otaRes = client.uploadOtaFirmware(
+                host = host,
+                bytes = bytes,
+                fileName = "firmware.bin",
+                onProgress = { p -> updateProgress = p }
+            )
+            updateProgress = -1f
+            otaRes.onSuccess {
+                updateStatusText = "OTA complete! Mochi is rebooting..."
+                showToast("ESP32 updated & rebooting!")
+            }.onFailure { err ->
+                updateStatusText = "OTA error: ${err.message}"
+                showToast(updateStatusText)
+            }
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        stopStreaming()
+        previewTickJob?.cancel()
+        streamPreviewJob?.cancel()
+        discovery.stopDiscovery()
+        sourceBitmap?.recycle()
+        sourceVideoFrames.forEach { if (!it.isRecycled) it.recycle() }
+    }
+}

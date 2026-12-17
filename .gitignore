@@ -1,0 +1,51 @@
+# Blender backups & project archives
+*.blend1
+*.blend2
+*.blend@
+backups/
+*.zip
+
+# Original unmodified STLs (referenced from upstream SeanChangX/QBIT)
+/parts/QBit/*.stl
+/Fusion/*.stl
+
+# Unrelated / scratch files
+/parts/TechTalkies/
+/external_code.txt
+
+# ESP32 / PlatformIO / Arduino build artifacts
+.pio/
+build/
+*.bin
+*.elf
+*.map
+
+# Android / Gradle build artifacts & local config
+.gradle/
+.kotlin/
+local.properties
+*.apk
+
+# Secrets & environment files
+**/secrets.h
+secrets.h
+.env
+.env.*
+
+# Python & OS clutter
+__pycache__/
+*.pyc
+.venv/
+.DS_Store
+Thumbs.db
+
+# Temporary order screenshots & invoice files
+*screenshot*
+*Screenshot*
+*invoice*
+*Invoice*
+*receipt*
+*Receipt*
+*order*
+*Order*
+*.pdf
