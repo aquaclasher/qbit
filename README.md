@@ -1,4 +1,4 @@
-# QBit Option C
+# QBit
 
 A custom-remixed **QBit** desktop/keychain companion enclosure and firmware build (**Option C**), engineered for clean 3D printability, modular internal assembly, and reliable electronics packaging.
 
