@@ -66,6 +66,7 @@ jobs:
           key: gradle-rel-${{ runner.os }}-${{ hashFiles('android-app/**/*.gradle*', 'android-app/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: |
             gradle-rel-${{ runner.os }}-
+            gradle-${{ runner.os }}-
 
       - name: Build APK (Signed Release or Debug Fallback)
         working-directory: android-app

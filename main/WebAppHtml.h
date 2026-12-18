@@ -7,109 +7,99 @@ static const char WEB_APP_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="theme-color" content="#0b0f19">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="manifest" href="/manifest.json">
 <link rel="apple-touch-icon" href="/icon-192.png">
 <link rel="icon" href="/icon-192.png" type="image/png">
-<title>MochiBot Studio</title>
+<title>QBit Console</title>
 <style>
 :root{
-  --bg:#0b0f19;--card:rgba(22,29,47,.82);--border:rgba(148,163,184,.16);
+  --bg:#090d16;--card:rgba(19,26,42,.92);--border:rgba(148,163,184,.16);
   --text:#f1f5f9;--muted:#94a3b8;--accent:#38bdf8;--accent2:#a855f7;
-  --good:#22c55e;--warn:#f59e0b;--bad:#ef4444;
+  --good:#34d399;--bad:#ef4444;
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 body{
-  margin:0;padding:14px 14px 36px;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
-  background:radial-gradient(circle at top right,#1e1b4b,var(--bg) 55%);
+  margin:0;padding:12px 12px 32px;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+  background:radial-gradient(circle at top right,#171c36,var(--bg) 52%);
   color:var(--text);min-height:100vh;
 }
-.wrap{max-width:520px;margin:0 auto}
-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
-.brand{display:flex;align-items:center;gap:10px}
+.wrap{max-width:560px;margin:0 auto}
+header{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;gap:8px}
+.brand{display:flex;align-items:center;gap:9px;min-width:0}
 .logo{
-  width:38px;height:38px;border-radius:12px;background:linear-gradient(135deg,var(--accent),var(--accent2));
-  display:grid;place-items:center;font-weight:800;font-size:15px;color:#08101e;box-shadow:0 6px 18px rgba(56,189,248,.28);
+  width:34px;height:34px;border-radius:10px;flex-shrink:0;
+  background:linear-gradient(135deg,var(--accent),var(--accent2));
+  display:grid;place-items:center;font-weight:800;font-size:13px;color:#060b14;
 }
-h1{font-size:18px;margin:0;letter-spacing:.2px}
-.sub{font-size:12px;color:var(--muted);margin-top:2px}
+h1{font-size:16px;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sub{font-size:11px;color:var(--muted);margin-top:1px}
 .pill{
-  font-size:11px;font-weight:600;padding:4px 10px;border-radius:999px;
+  font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;white-space:nowrap;
   background:rgba(56,189,248,.14);border:1px solid rgba(56,189,248,.35);color:var(--accent);
 }
 .tabs{
-  display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:5px;border-radius:14px;
-  background:rgba(15,23,42,.85);border:1px solid var(--border);margin-bottom:14px;
+  display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:4px;border-radius:12px;
+  background:rgba(15,23,42,.9);border:1px solid var(--border);margin-bottom:12px;
 }
 .tab{
-  border:0;background:transparent;color:var(--muted);padding:9px 6px;border-radius:10px;
-  font-weight:600;font-size:13px;cursor:pointer;transition:.18s;
+  border:0;background:transparent;color:var(--muted);padding:8px;border-radius:9px;
+  font-weight:600;font-size:13px;cursor:pointer;
 }
-.tab.active{background:linear-gradient(135deg,rgba(56,189,248,.22),rgba(168,85,247,.22));color:var(--text);border:1px solid rgba(56,189,248,.35)}
+.tab.active{background:rgba(56,189,248,.18);color:var(--text);border:1px solid rgba(56,189,248,.38)}
 .panel{display:none}.panel.active{display:block}
 .card{
-  background:var(--card);backdrop-filter:blur(12px);border:1px solid var(--border);
-  border-radius:16px;padding:14px;margin-bottom:12px;
+  background:var(--card);border:1px solid var(--border);border-radius:14px;
+  padding:12px;margin-bottom:10px;
 }
-.card h2{font-size:13px;text-transform:uppercase;letter-spacing:.8px;color:var(--muted);margin:0 0 10px}
-.joy-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
-.joy-pad{
-  position:relative;width:154px;height:154px;border-radius:50%;flex-shrink:0;
-  background:radial-gradient(circle,rgba(56,189,248,.12),rgba(15,23,42,.95));
-  border:1px solid rgba(56,189,248,.35);touch-action:none;user-select:none;margin:0 auto;
+.card h2{
+  font-size:11px;text-transform:uppercase;letter-spacing:.8px;color:var(--muted);
+  margin:0 0 8px;display:flex;justify-content:space-between;align-items:center;
 }
-.joy-cross-h,.joy-cross-v{position:absolute;background:rgba(148,163,184,.16);pointer-events:none}
-.joy-cross-h{left:12px;right:12px;top:50%;height:1px}
-.joy-cross-v{top:12px;bottom:12px;left:50%;width:1px}
-.joy-knob{
-  position:absolute;width:44px;height:44px;border-radius:50%;left:50%;top:50%;
-  transform:translate(-50%,-50%);pointer-events:none;
-  background:linear-gradient(135deg,var(--accent),var(--accent2));
-  box-shadow:0 4px 14px rgba(56,189,248,.45);border:2px solid #fff;
+.metrics{display:grid;grid-template-columns:repeat(2,1fr);gap:6px}
+.m{
+  background:rgba(11,16,28,.85);border:1px solid rgba(148,163,184,.1);
+  border-radius:9px;padding:6px 8px;min-width:0;
 }
-.joy-side{flex:1;min-width:140px;display:flex;flex-direction:column;gap:8px}
+.m .k{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.4px}
+.m .v{
+  font-size:12px;font-weight:600;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px;
+}
+.ok{color:var(--good)}.bad{color:#fca5a5}.acc{color:var(--accent)}
 .btn{
-  border:1px solid var(--border);background:rgba(30,41,59,.85);color:var(--text);
-  padding:10px 12px;border-radius:11px;font-size:13px;font-weight:600;cursor:pointer;
-  transition:.15s;text-align:center;
+  border:1px solid var(--border);background:rgba(30,41,59,.88);color:var(--text);
+  padding:8px 10px;border-radius:9px;font-size:12px;font-weight:600;cursor:pointer;text-align:center;
 }
 .btn:active{transform:scale(.96)}
-.btn.primary{background:linear-gradient(135deg,rgba(56,189,248,.25),rgba(168,85,247,.25));border-color:rgba(56,189,248,.5)}
-.btn.active{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#07101f;border-color:transparent}
+.btn.primary{background:rgba(56,189,248,.18);border-color:rgba(56,189,248,.48)}
+.btn.active{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#060b14;border-color:transparent}
 .btn.danger{border-color:rgba(239,68,68,.45);color:#fca5a5}
-.grid-4{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
-@media(min-width:420px){.grid-4{grid-template-columns:repeat(4,1fr)}}
-.grid-3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
-.grid-2{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
-.row{display:flex;gap:8px;align-items:center}
-input[type=text],input[type=password],select{
-  width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--border);
-  background:rgba(15,23,42,.9);color:var(--text);font-size:13px;outline:none;
+.g4{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.g3{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.g2{display:grid;grid-template-columns:repeat(2,1fr);gap:6px}
+@media(max-width:380px){.g4{grid-template-columns:repeat(3,1fr)}}
+.row{display:flex;gap:6px;align-items:center}
+input[type=text],input[type=password],input[type=number],select{
+  width:100%;padding:8px 10px;border-radius:9px;border:1px solid var(--border);
+  background:rgba(11,16,28,.95);color:var(--text);font-size:12px;outline:none;
 }
 input[type=range]{width:100%;accent-color:var(--accent)}
-.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
-.chip{
-  font-size:11px;padding:5px 9px;border-radius:999px;border:1px solid var(--border);
-  background:rgba(30,41,59,.7);color:var(--muted);cursor:pointer;
+.tr{display:flex;justify-content:space-between;align-items:center;padding:5px 0;font-size:12px;gap:8px}
+.pomo{
+  font-size:20px;font-weight:800;font-variant-numeric:tabular-nums;
+  font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--accent);
 }
-.chip:active{color:var(--text);border-color:var(--accent)}
-.toggle-row{display:flex;justify-content:space-between;align-items:center;padding:6px 0;font-size:13px}
-.pomo-time{font-size:28px;font-weight:800;font-variant-numeric:tabular-nums;color:var(--accent);text-align:center;margin:4px 0 10px}
-.oled-canvas{
-  width:100%;max-width:384px;aspect-ratio:2/1;display:block;margin:0 auto 10px;
-  background:#000;border:1px solid rgba(56,189,248,.45);border-radius:10px;
-  image-rendering:pixelated;touch-action:none;cursor:crosshair;
+.wifi-item{
+  display:flex;justify-content:space-between;align-items:center;padding:6px 8px;
+  border-radius:8px;background:rgba(11,16,28,.75);border:1px solid rgba(148,163,184,.1);
+  font-size:12px;gap:8px;
 }
-.kv{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid rgba(148,163,184,.08);font-size:13px}
-.kv:last-child{border-bottom:0}
-.kv span:first-child{color:var(--muted)}
-.prog-wrap{height:10px;border-radius:999px;background:rgba(15,23,42,.9);border:1px solid var(--border);overflow:hidden;margin-top:8px}
-.prog-bar{height:100%;width:0%;background:linear-gradient(90deg,var(--accent),var(--good));transition:width .15s}
+.prog{height:8px;border-radius:999px;background:rgba(11,16,28,.9);border:1px solid var(--border);overflow:hidden;margin-top:7px}
+.prog>div{height:100%;width:0%;background:linear-gradient(90deg,var(--accent),var(--good));transition:width .15s}
 .toast{
   position:fixed;left:50%;bottom:14px;transform:translateX(-50%);
   background:#0f172a;border:1px solid var(--accent);color:var(--text);
-  padding:8px 14px;border-radius:999px;font-size:12px;opacity:0;pointer-events:none;transition:.2s;
+  padding:7px 14px;border-radius:999px;font-size:12px;opacity:0;pointer-events:none;transition:.2s;
 }
 .toast.show{opacity:1}
 </style>
@@ -119,8 +109,8 @@ input[type=range]{width:100%;accent-color:var(--accent)}
   <header>
     <div class="brand">
       <div class="logo">^_^</div>
-      <div>
-        <h1 id="brandTitle">MochiBot Studio</h1>
+      <div style="min-width:0">
+        <h1 id="brandTitle">QBit Console</h1>
         <div class="sub" id="subStatus">Connecting...</div>
       </div>
     </div>
@@ -128,609 +118,351 @@ input[type=range]{width:100%;accent-color:var(--accent)}
   </header>
 
   <div class="tabs">
-    <button class="tab active" onclick="openTab('ctrl',this)">Control</button>
-    <button class="tab" onclick="openTab('studio',this)">Studio</button>
-    <button class="tab" onclick="openTab('sys',this)">System &amp; OTA</button>
+    <button class="tab active" onclick="openTab('main',this)">Monitor &amp; Control</button>
+    <button class="tab" onclick="openTab('cfg',this)">Config &amp; OTA</button>
   </div>
 
-  <!-- CONTROL TAB -->
-  <div id="tab-ctrl" class="panel active">
+  <!-- TAB 1: MONITOR & CONTROL -->
+  <div id="tab-main" class="panel active">
     <div class="card">
-      <h2>Gaze Joystick</h2>
-      <div class="joy-row">
-        <div class="joy-pad" id="joyPad">
-          <div class="joy-cross-h"></div>
-          <div class="joy-cross-v"></div>
-          <div class="joy-knob" id="joyKnob"></div>
-        </div>
-        <div class="joy-side">
-          <div style="font-size:12px;color:var(--muted)" id="gazeReadout">X: 0.00 | Y: 0.00</div>
-          <div class="grid-2">
-            <button class="btn" onclick="centerGaze()">Center</button>
-            <button class="btn primary" onclick="joyTap()">Tap</button>
-          </div>
-          <label class="toggle-row" style="padding:2px 0">
-            <span>Spring Return</span>
-            <input type="checkbox" id="springChk" checked>
-          </label>
-          <label class="toggle-row" style="padding:2px 0">
-            <span>Xbox / Gamepad</span>
-            <input type="checkbox" id="gpChk" onchange="toggleGamepad(this.checked)">
-          </label>
-          <div style="font-size:11px;color:var(--muted)" id="gpStatus">Gamepad: off</div>
-        </div>
+      <h2><span>Live Telemetry</span><span class="acc" id="tFw">--</span></h2>
+      <div class="metrics">
+        <div class="m"><div class="k">HTTP RTT</div><div class="v acc" id="tRtt">--</div></div>
+        <div class="m"><div class="k">Wi-Fi / RSSI</div><div class="v" id="tWifi">--</div></div>
+        <div class="m"><div class="k">IP / Host</div><div class="v" id="tIp">--</div></div>
+        <div class="m"><div class="k">Cloud MQTT</div><div class="v" id="tCloud">--</div></div>
+        <div class="m"><div class="k">Battery</div><div class="v" id="tBatt">--</div></div>
+        <div class="m"><div class="k">IMU (0x68)</div><div class="v" id="tImu">--</div></div>
+        <div class="m"><div class="k">CPU / Heap</div><div class="v" id="tHeap">--</div></div>
+        <div class="m"><div class="k">UDP / Buf</div><div class="v" id="tUdp">--</div></div>
+        <div class="m"><div class="k">Uptime</div><div class="v" id="tUp">--</div></div>
+        <div class="m"><div class="k">Device ID</div><div class="v" id="tDev">--</div></div>
       </div>
     </div>
 
     <div class="card">
-      <h2>Expressions</h2>
-      <div class="grid-4" id="emoGrid">
-        <button class="btn" data-emo="0" onclick="setEmotion(0)">Idle</button>
-        <button class="btn" data-emo="1" onclick="setEmotion(1)">Happy</button>
-        <button class="btn" data-emo="2" onclick="setEmotion(2)">Angry</button>
-        <button class="btn" data-emo="3" onclick="setEmotion(3)">Sus</button>
-        <button class="btn" data-emo="4" onclick="setEmotion(4)">Love</button>
-        <button class="btn" data-emo="5" onclick="setEmotion(5)">Surprised</button>
-        <button class="btn" data-emo="6" onclick="setEmotion(6)">Dizzy</button>
-        <button class="btn" data-emo="7" onclick="setEmotion(7)">Sleepy</button>
-        <button class="btn" data-emo="8" onclick="setEmotion(8)">Crying</button>
-        <button class="btn" data-emo="9" onclick="setEmotion(9)">Wink</button>
-        <button class="btn" data-emo="10" onclick="setEmotion(10)">Shy</button>
-        <button class="btn" data-emo="11" onclick="setEmotion(11)">Hungry</button>
+      <h2>Expressions &amp; Actions</h2>
+      <div class="g4" id="emoGrid">
+        <button class="btn" data-emo="0" onclick="setEmo(0)">Idle</button>
+        <button class="btn" data-emo="1" onclick="setEmo(1)">Happy</button>
+        <button class="btn" data-emo="2" onclick="setEmo(2)">Angry</button>
+        <button class="btn" data-emo="3" onclick="setEmo(3)">Sus</button>
+        <button class="btn" data-emo="4" onclick="setEmo(4)">Love</button>
+        <button class="btn" data-emo="5" onclick="setEmo(5)">Wow</button>
+        <button class="btn" data-emo="6" onclick="setEmo(6)">Dizzy</button>
+        <button class="btn" data-emo="7" onclick="setEmo(7)">Sleepy</button>
+        <button class="btn" data-emo="8" onclick="setEmo(8)">Cry</button>
+        <button class="btn" data-emo="9" onclick="setEmo(9)">Wink</button>
+        <button class="btn" data-emo="10" onclick="setEmo(10)">Shy</button>
+        <button class="btn" data-emo="11" onclick="setEmo(11)">Hungry</button>
       </div>
-      <div class="grid-2" style="margin-top:10px">
-        <button class="btn primary" id="feedBtn" onclick="doAction('feed')">Feed Mochi</button>
-        <button class="btn primary" onclick="doAction('blink')">Blink</button>
-        <button class="btn primary" onclick="doAction('tap')">Boop / Tap</button>
-        <button class="btn primary" onclick="doAction('shake')">Shake &rarr; Dizzy</button>
-        <button class="btn" id="livingBtn" onclick="doAction('living')">Living: ON</button>
-        <button class="btn" id="autoBtn" onclick="doAction('autodemo')">Auto-Demo: OFF</button>
+      <div class="g3" style="margin-top:8px">
+        <button class="btn primary" onclick="act('feed')">Feed</button>
+        <button class="btn primary" onclick="act('drink')">Hydrate</button>
+        <button class="btn" onclick="act('blink')">Blink</button>
+        <button class="btn" onclick="act('tap')">Boop</button>
+        <button class="btn" onclick="act('shake')">Shake</button>
+        <button class="btn" onclick="act('wake')">Wake</button>
+      </div>
+      <div class="g3" style="margin-top:6px">
+        <button class="btn" id="livingBtn" onclick="act('living')">Living: ON</button>
+        <button class="btn" id="autoBtn" onclick="act('autodemo')">Demo: OFF</button>
+        <button class="btn" id="clockBtn" onclick="toggleClock()">Clock</button>
       </div>
     </div>
 
     <div class="card">
-      <h2>OLED Banner Messenger</h2>
-      <div class="row">
-        <input type="text" id="bannerMsg" maxlength="23" placeholder="Say something (max 23)...">
-        <select id="bannerMs" style="width:88px;flex-shrink:0">
-          <option value="2000">2s</option>
-          <option value="4000" selected>4s</option>
-          <option value="8000">8s</option>
-        </select>
+      <h2>Banner &amp; Pomodoro</h2>
+      <div class="row" style="margin-bottom:8px">
+        <input type="text" id="bannerMsg" maxlength="23" placeholder="Speech bubble (max 23)...">
         <button class="btn primary" style="flex-shrink:0" onclick="sendBanner()">Send</button>
       </div>
-      <div class="chips">
-        <span class="chip" onclick="quickBanner('HI MOCHI!')">HI MOCHI!</span>
-        <span class="chip" onclick="quickBanner('LOVE U <3')">LOVE U &lt;3</span>
-        <span class="chip" onclick="quickBanner('CODING...')">CODING...</span>
-        <span class="chip" onclick="quickBanner('BRB')">BRB</span>
-        <span class="chip" onclick="quickBanner('FEED ME!')">FEED ME!</span>
+      <div class="tr" style="padding:2px 0 6px">
+        <span style="color:var(--muted)">Pomodoro</span>
+        <span class="pomo" id="pomoDisplay">READY</span>
+      </div>
+      <div class="g4" style="grid-template-columns:repeat(5,1fr)">
+        <button class="btn" onclick="pomo(5)">5m</button>
+        <button class="btn" onclick="pomo(15)">15m</button>
+        <button class="btn" onclick="pomo(25)">25m</button>
+        <button class="btn" onclick="pomo(45)">45m</button>
+        <button class="btn danger" onclick="pomo(0)">Stop</button>
+      </div>
+      <div class="g4" style="margin-top:8px">
+        <button class="btn" onclick="act('water')">Water Glass</button>
+        <button class="btn" onclick="act('battlow')">Low Batt</button>
+        <button class="btn" onclick="act('battfull')">Full Batt</button>
+        <button class="btn" onclick="post('/api/game',{mode:'face'}).then(()=>refreshStatus())">Face</button>
       </div>
     </div>
   </div>
 
-  <!-- STUDIO TAB -->
-  <div id="tab-studio" class="panel">
+  <!-- TAB 2: CONFIG & OTA -->
+  <div id="tab-cfg" class="panel">
     <div class="card">
-      <h2>Mini-Games Arcade (TTP223 4-Tap)</h2>
-      <div style="font-size:12px;color:var(--muted);margin-bottom:8px" id="gameBest">High Scores: --</div>
-      <div class="grid-2" style="margin-bottom:8px">
-        <button class="btn primary" onclick="gameCmd('jump')">Mochi Jump</button>
-        <button class="btn primary" onclick="gameCmd('reflex')">Reaction Reflex</button>
-        <button class="btn primary" onclick="gameCmd('flappy')">Flappy Mochi</button>
-        <button class="btn primary" onclick="gameCmd('stacker')">Tower Stacker</button>
-        <button class="btn primary" onclick="gameCmd('breakout')">Tilt Breakout</button>
-        <button class="btn primary" onclick="gameCmd('space')">Space Shooter</button>
-      </div>
-      <div class="grid-2">
-        <button class="btn active" onclick="gameCmd('tap')">TAP / FIRE</button>
-        <button class="btn danger" onclick="gameCmd('face')">Back to Eyes</button>
-      </div>
-    </div>
-
-    <div class="card">
-      <h2>Desk Clock &amp; Weather View</h2>
-      <div class="grid-2">
-        <button class="btn primary" id="clockBtn" onclick="toggleClock(true)">Clock &amp; Weather</button>
-        <button class="btn" onclick="toggleClock(false)">Back to Face</button>
-      </div>
-    </div>
-
-    <div class="card">
-      <h2>Bot &amp; Owner Name (Boot Greeting)</h2>
-      <div style="display:flex;flex-direction:column;gap:8px">
-        <input type="text" id="botNameInp" maxlength="14" placeholder="Bot Name (e.g. MOCHI)">
-        <input type="text" id="userNameInp" maxlength="14" placeholder="Your Name (e.g. SWAPN)">
-        <button class="btn primary" onclick="saveIdentity()">Save Names</button>
-      </div>
-    </div>
-
-    <div class="card">
-      <h2>Image-to-OLED &amp; Sketchpad (128&times;64)</h2>
-      <canvas id="bmpCanvas" class="oled-canvas" width="128" height="64"></canvas>
-      <div class="row" style="margin-bottom:8px">
-        <input type="file" id="imgPick" accept="image/*" style="font-size:12px">
-      </div>
-      <div class="toggle-row">
-        <span>Threshold</span>
-        <span id="threshVal" style="color:var(--accent)">128</span>
-      </div>
-      <input type="range" id="threshRange" min="30" max="225" value="128"
-             oninput="document.getElementById('threshVal').textContent=this.value;reprocessImg()">
-      <div class="grid-3" style="margin:8px 0">
-        <label class="toggle-row" style="justify-content:flex-start;gap:6px">
-          <input type="checkbox" id="ditherChk" checked onchange="reprocessImg()"><span>Dither</span>
-        </label>
-        <label class="toggle-row" style="justify-content:flex-start;gap:6px">
-          <input type="checkbox" id="invertChk" onchange="reprocessImg()"><span>Invert</span>
-        </label>
-        <label class="toggle-row" style="justify-content:flex-start;gap:6px">
-          <input type="checkbox" id="eraseChk"><span>Eraser</span>
-        </label>
-      </div>
-      <div class="grid-3">
-        <button class="btn primary" onclick="sendBitmap()">Send OLED</button>
-        <button class="btn" onclick="clearCanvas()">Blank</button>
-        <button class="btn danger" onclick="clearBitmap()">Show Eyes</button>
-      </div>
-    </div>
-
-    <div class="card">
-      <h2>Emote Macros (Skits)</h2>
-      <div class="grid-2">
-        <button class="btn primary" onclick="playMacro(0)">Wake Up</button>
-        <button class="btn primary" onclick="playMacro(1)">Tsundere</button>
-        <button class="btn primary" onclick="playMacro(2)">Sugar Rush</button>
-        <button class="btn primary" onclick="playMacro(3)">Sus Scan</button>
-      </div>
-    </div>
-
-    <div class="card">
-      <h2>Pomodoro Desk Buddy</h2>
-      <div class="pomo-time" id="pomoDisplay">READY</div>
-      <div class="grid-4">
-        <button class="btn" onclick="startPomo(5)">5m</button>
-        <button class="btn" onclick="startPomo(15)">15m</button>
-        <button class="btn" onclick="startPomo(25)">25m</button>
-        <button class="btn danger" onclick="startPomo(0)">Stop</button>
-      </div>
-    </div>
-
-    <div class="card">
-      <h2>Display &amp; Personality (Saved to Flash)</h2>
-      <div class="toggle-row">
-        <span>OLED Brightness</span>
-        <span id="contrastVal" style="color:var(--accent)">200</span>
-      </div>
-      <input type="range" id="contrastRange" min="10" max="255" value="200"
-             oninput="document.getElementById('contrastVal').textContent=this.value"
-             onchange="saveSettings()">
-
-      <div class="toggle-row" style="margin-top:8px">
-        <span>Auto-Demo Speed</span>
-        <span id="demoVal" style="color:var(--accent)">4.0s</span>
-      </div>
-      <input type="range" id="demoRange" min="1500" max="15000" step="500" value="4000"
-             oninput="document.getElementById('demoVal').textContent=(this.value/1000).toFixed(1)+'s'"
-             onchange="saveSettings()">
-
-      <div class="toggle-row" style="margin-top:8px">
-        <span>Feed Me Frequency</span>
-        <select id="hungrySel" style="width:155px" onchange="saveSettings()">
-          <option value="0">Off (Never)</option>
-          <option value="1">Every 1 min</option>
-          <option value="2" selected>Every 2 min</option>
-          <option value="5">Every 5 min</option>
-          <option value="15">Every 15 min</option>
-          <option value="30">Every 30 min</option>
-          <option value="60">Every 60 min</option>
+      <h2>Display, Reminders &amp; Names</h2>
+      <div class="tr"><span>OLED Brightness</span><span class="acc" id="cVal">200</span></div>
+      <input type="range" id="cRange" min="10" max="255" value="200"
+             oninput="g('cVal').textContent=this.value" onchange="saveSettings()">
+      <div class="tr">
+        <span>Feed Me</span>
+        <select id="hungrySel" style="width:130px" onchange="saveSettings()">
+          <option value="0">Off</option><option value="1">1m</option><option value="2">2m</option>
+          <option value="5">5m</option><option value="15">15m</option><option value="30">30m</option><option value="60">60m</option>
         </select>
       </div>
-
-      <div class="toggle-row" style="margin-top:8px">
-        <span>TTP223 Single-Tap</span>
-        <select id="touchModeSel" style="width:155px" onchange="saveSettings()">
-          <option value="0">Cycle Emotions</option>
-          <option value="1">Pet (Love)</option>
-          <option value="2">Boop (Annoy)</option>
+      <div class="tr">
+        <span>Water Reminder</span>
+        <select id="waterSel" style="width:130px" onchange="saveSettings()">
+          <option value="0">Off</option><option value="30">30m</option><option value="45">45m</option>
+          <option value="60">60m</option><option value="90">90m</option><option value="120">120m</option>
         </select>
       </div>
-
-      <div class="toggle-row" style="margin-top:4px">
+      <div class="tr">
+        <span>Single-Tap</span>
+        <select id="touchSel" style="width:130px" onchange="saveSettings()">
+          <option value="0">Cycle</option><option value="1">Pet</option><option value="2">Boop</option>
+        </select>
+      </div>
+      <div class="tr">
         <span>IMU Mode</span>
-        <select id="imuModeSel" style="width:155px" onchange="saveSettings()">
-          <option value="0">Auto (Smart)</option>
-          <option value="1">Desk (Boop On)</option>
-          <option value="2">Keychain (Travel)</option>
+        <select id="imuSel" style="width:130px" onchange="saveSettings()">
+          <option value="0">Auto</option><option value="1">Desk</option><option value="2">Keychain</option>
         </select>
       </div>
-
-      <button class="btn primary" style="width:100%;margin-top:8px" onclick="calibrateImu()">Calibrate IMU (Keep Flat)</button>
-
-      <label class="toggle-row" style="margin-top:8px">
-        <span>Flip Display 180&deg;</span>
-        <input type="checkbox" id="flipChk" onchange="saveSettings()">
-      </label>
-
-      <label class="toggle-row">
-        <span>Low Wi-Fi TX Power (Save Battery)</span>
-        <input type="checkbox" id="lowPwrChk" checked onchange="saveSettings()">
-      </label>
-    </div>
-  </div>
-
-  <!-- SYSTEM & OTA TAB -->
-  <div id="tab-sys" class="panel">
-    <div class="card">
-      <h2>Live Telemetry</h2>
-      <div class="kv"><span>Wi-Fi Mode</span><span id="tMode">--</span></div>
-      <div class="kv"><span>IP / Host</span><span id="tIp">--</span></div>
-      <div class="kv"><span>Signal (RSSI)</span><span id="tRssi">--</span></div>
-      <div class="kv"><span>CPU Clock</span><span id="tCpu">--</span></div>
-      <div class="kv"><span>MPU-6050 IMU</span><span id="tImu">--</span></div>
-      <div class="kv"><span>Battery (GPIO0)</span><span id="tBatt">--</span></div>
-      <div class="kv"><span>Free Heap</span><span id="tHeap">--</span></div>
-      <div class="kv"><span>Uptime</span><span id="tUp">--</span></div>
-      <div class="kv"><span>Firmware</span><span id="tFw">--</span></div>
-    </div>
-
-    <div class="card">
-      <h2>Wireless Web OTA Update</h2>
-      <div style="font-size:12px;color:var(--muted);margin-bottom:8px">
-        In Arduino IDE: <b>Sketch &rarr; Export Compiled Binary</b>, then upload the <code>.ino.bin</code> file below.
+      <div class="g2" style="margin-top:6px">
+        <label class="tr" style="justify-content:flex-start"><input type="checkbox" id="flipChk" onchange="saveSettings()"><span>Flip 180&deg;</span></label>
+        <label class="tr" style="justify-content:flex-start"><input type="checkbox" id="lowPwrChk" onchange="saveSettings()"><span>Low Wi-Fi TX</span></label>
       </div>
-      <input type="file" id="otaFile" accept=".bin" style="font-size:12px;margin-bottom:10px;width:100%">
-      <button class="btn primary" style="width:100%" onclick="uploadOta()">Flash Firmware (.bin)</button>
-      <div class="prog-wrap"><div class="prog-bar" id="otaBar"></div></div>
-      <div style="font-size:12px;color:var(--muted);margin-top:6px" id="otaStatus">Idle</div>
+      <button class="btn primary" style="width:100%;margin:6px 0" onclick="calImu()">Calibrate IMU (Keep Flat)</button>
+      <div class="g2" style="margin-top:4px">
+        <input type="text" id="botInp" maxlength="14" placeholder="Bot Name">
+        <input type="text" id="usrInp" maxlength="14" placeholder="Your Name">
+      </div>
+      <button class="btn" style="width:100%;margin-top:6px" onclick="saveId()">Save Names</button>
     </div>
 
     <div class="card">
-      <h2>Wi-Fi Settings</h2>
-      <div style="display:flex;flex-direction:column;gap:8px">
-        <input type="text" id="wifiSsid" placeholder="Home Wi-Fi SSID">
-        <input type="password" id="wifiPass" placeholder="Wi-Fi Password">
-        <div class="grid-2">
-          <button class="btn primary" onclick="saveWifi()">Save &amp; Reboot</button>
-          <button class="btn danger" onclick="resetWifi()">Reset to AP</button>
+      <h2><span>Cloud MQTT (TLS)</span><span id="cldState" class="acc">--</span></h2>
+      <div style="display:flex;flex-direction:column;gap:6px">
+        <label class="tr" style="padding:0"><span>Enable Cloud</span><input type="checkbox" id="cldEn"></label>
+        <input type="text" id="cldHost" placeholder="Broker Host (e.g. host.duckdns.org)">
+        <div class="row">
+          <input type="number" id="cldPort" value="8883" style="width:92px;flex-shrink:0">
+          <input type="text" id="cldId" placeholder="Device ID">
+        </div>
+        <div class="g2">
+          <input type="text" id="cldUser" placeholder="Username">
+          <input type="password" id="cldPass" placeholder="Password (leave blank to keep)">
+        </div>
+        <button class="btn primary" onclick="saveCloud()">Save &amp; Apply Cloud</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2><span>Saved Wi-Fi</span><span id="wifiCount" class="acc">0/5</span></h2>
+      <div id="wifiList" style="display:flex;flex-direction:column;gap:5px;margin-bottom:8px"></div>
+      <div style="display:flex;flex-direction:column;gap:6px">
+        <input type="text" id="wSsid" placeholder="SSID">
+        <input type="password" id="wPass" placeholder="Password">
+        <div class="g3">
+          <button class="btn" onclick="addWifi(0)">Add</button>
+          <button class="btn primary" onclick="addWifi(1)">Add &amp; Reboot</button>
+          <button class="btn danger" onclick="resetWifi()">Reset AP</button>
         </div>
       </div>
+    </div>
+
+    <div class="card">
+      <h2>Wireless Web OTA (.bin)</h2>
+      <input type="file" id="otaFile" accept=".bin" style="font-size:12px;margin-bottom:8px;width:100%">
+      <button class="btn primary" style="width:100%" onclick="uploadOta()">Flash Firmware</button>
+      <div class="prog"><div id="otaBar"></div></div>
+      <div style="font-size:11px;color:var(--muted);margin-top:5px" id="otaSt">Idle</div>
     </div>
   </div>
 </div>
 <div class="toast" id="toast"></div>
 
 <script>
-const EMO_NAMES=['Idle','Happy','Angry','Sus','Love','Surprised','Dizzy','Sleepy','Crying','Wink','Shy','Hungry','Eating'];
-let toastT=null;
+const EMO=['Idle','Happy','Angry','Sus','Love','Wow','Dizzy','Sleepy','Cry','Wink','Shy','Hungry','Eating'];
+const g=id=>document.getElementById(id);
+let toastT=null,clockOn=false;
 function toast(m){
-  const el=document.getElementById('toast');
-  el.textContent=m;el.classList.add('show');
+  const el=g('toast');el.textContent=m;el.classList.add('show');
   clearTimeout(toastT);toastT=setTimeout(()=>el.classList.remove('show'),1800);
 }
 function openTab(id,btn){
   document.querySelectorAll('.panel').forEach(p=>p.classList.remove('active'));
   document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
-  document.getElementById('tab-'+id).classList.add('active');
-  btn.classList.add('active');
+  g('tab-'+id).classList.add('active');btn.classList.add('active');
+  if(id==='cfg'){loadCloud();loadWifi();}
 }
 async function post(url,params){
-  const body=new URLSearchParams(params);
   try{
-    const r=await fetch(url,{method:'POST',body});
+    const r=await fetch(url,{method:'POST',body:new URLSearchParams(params)});
     return r.ok;
   }catch(e){return false;}
 }
-function setEmotion(id){
-  post('/api/emotion',{id}).then(()=>refreshStatus());
-}
-function doAction(type){
-  post('/api/action',{type}).then(()=>refreshStatus());
-}
-function playMacro(id){
-  post('/api/macro',{id}).then(()=>toast('Playing macro!'));
-}
-function startPomo(min){
-  post('/api/pomodoro',{min}).then(()=>refreshStatus());
-}
-function gameCmd(mode){
-  post('/api/game',{mode}).then(()=>refreshStatus());
-}
-function sendBanner(){
-  const msg=document.getElementById('bannerMsg').value.trim();
-  const ms=document.getElementById('bannerMs').value;
-  if(!msg)return;
-  post('/api/banner',{msg,ms}).then(()=>toast('Banner sent'));
-}
-function quickBanner(txt){
-  document.getElementById('bannerMsg').value=txt;
-  sendBanner();
-}
-function saveSettings(){
-  const contrast=document.getElementById('contrastRange').value;
-  const demoMs=document.getElementById('demoRange').value;
-  const hungryMin=document.getElementById('hungrySel').value;
-  const touchMode=document.getElementById('touchModeSel').value;
-  const imuMode=document.getElementById('imuModeSel').value;
-  const flip=document.getElementById('flipChk').checked?1:0;
-  const wifiLowPwr=document.getElementById('lowPwrChk').checked?1:0;
-  post('/api/settings',{contrast,demoMs,hungryMin,touchMode,imuMode,flip,wifiLowPwr}).then(()=>toast('Saved settings'));
-}
-function calibrateImu(){
-  post('/api/calibrate',{}).then(ok=>toast(ok?'IMU Calibrated!':'IMU not detected'));
-}
-function toggleClock(open){
-  post('/api/clock',{open:open?1:0}).then(ok=>{
-    toast(ok?(open?'Clock & Weather ON':'Back to Face'):'Connect home Wi-Fi first');
+function setEmo(id){post('/api/emotion',{id}).then(()=>refreshStatus());}
+function act(type){post('/api/action',{type}).then(()=>refreshStatus());}
+function pomo(min){post('/api/pomodoro',{min}).then(()=>refreshStatus());}
+function toggleClock(){
+  post('/api/clock',{open:clockOn?0:1}).then(ok=>{
+    toast(ok?(clockOn?'Face view':'Clock view'):'Connect Wi-Fi first');
     refreshStatus();
   });
 }
-function saveIdentity(){
-  const botName=document.getElementById('botNameInp').value.trim();
-  const userName=document.getElementById('userNameInp').value.trim();
-  post('/api/identity',{botName,userName}).then(ok=>{
-    if(ok){toast('Names saved!');refreshStatus();}
+function sendBanner(){
+  const msg=g('bannerMsg').value.trim();if(!msg)return;
+  post('/api/banner',{msg,ms:4000}).then(ok=>toast(ok?'Sent':'Failed'));
+}
+function saveSettings(){
+  post('/api/settings',{
+    contrast:g('cRange').value,
+    hungryMin:g('hungrySel').value,
+    waterMin:g('waterSel').value,
+    touchMode:g('touchSel').value,
+    imuMode:g('imuSel').value,
+    flip:g('flipChk').checked?1:0,
+    wifiLowPwr:g('lowPwrChk').checked?1:0
+  }).then(ok=>toast(ok?'Saved':'Failed'));
+}
+function calImu(){post('/api/calibrate',{}).then(ok=>toast(ok?'IMU calibrated':'No IMU'));}
+function saveId(){
+  post('/api/identity',{botName:g('botInp').value.trim(),userName:g('usrInp').value.trim()})
+    .then(ok=>{if(ok){toast('Names saved');refreshStatus();}});
+}
+async function loadCloud(){
+  try{
+    const r=await fetch('/api/cloud');if(!r.ok)return;
+    const c=await r.json();
+    g('cldEn').checked=!!c.enabled;
+    g('cldHost').value=c.host||'';
+    g('cldPort').value=c.port||8883;
+    g('cldId').value=c.deviceId||'';
+    g('cldUser').value=c.user||'';
+    g('cldState').textContent=c.connected?'CONNECTED':(c.enabled?'OFFLINE':'OFF');
+    g('cldState').className=c.connected?'ok':'acc';
+  }catch(e){}
+}
+function saveCloud(){
+  const p={
+    enabled:g('cldEn').checked?1:0,
+    host:g('cldHost').value.trim(),
+    port:g('cldPort').value||8883,
+    deviceId:g('cldId').value.trim(),
+    user:g('cldUser').value.trim()
+  };
+  const pw=g('cldPass').value;if(pw)p.pass=pw;
+  post('/api/cloud',p).then(ok=>{
+    toast(ok?'Cloud updated':'Save failed');
+    if(ok){g('cldPass').value='';setTimeout(loadCloud,600);setTimeout(refreshStatus,800);}
   });
 }
-function saveWifi(){
-  const ssid=document.getElementById('wifiSsid').value.trim();
-  const pass=document.getElementById('wifiPass').value;
-  if(!ssid){toast('Enter SSID');return;}
-  post('/api/wifi',{ssid,pass}).then(()=>toast('Saved! Rebooting to join Wi-Fi...'));
+async function loadWifi(){
+  try{
+    const r=await fetch('/api/wifi/list');if(!r.ok)return;
+    const d=await r.json();const ssids=d.ssids||[];
+    g('wifiCount').textContent=ssids.length+'/5';
+    const box=g('wifiList');box.textContent='';
+    ssids.forEach((s,i)=>{
+      const row=document.createElement('div');row.className='wifi-item';
+      const lbl=document.createElement('span');
+      lbl.textContent=(s===d.active)?(s+' (Active)'):s;
+      if(s===d.active)lbl.className='ok';
+      const btn=document.createElement('button');btn.className='btn danger';
+      btn.style.padding='4px 8px';btn.textContent='Remove';
+      btn.onclick=()=>post('/api/wifi/delete',{index:i}).then(()=>loadWifi());
+      row.appendChild(lbl);row.appendChild(btn);box.appendChild(row);
+    });
+  }catch(e){}
+}
+function addWifi(reboot){
+  const ssid=g('wSsid').value.trim();if(!ssid){toast('Enter SSID');return;}
+  post('/api/wifi/add',{ssid,pass:g('wPass').value,reboot}).then(ok=>{
+    toast(ok?(reboot?'Saved, rebooting...':'Added'):'Failed');
+    if(ok&&!reboot){g('wSsid').value='';g('wPass').value='';loadWifi();}
+  });
 }
 function resetWifi(){
-  post('/api/wifi/reset',{}).then(()=>toast('Resetting to MochiBot-Setup AP...'));
+  post('/api/wifi/reset',{}).then(()=>toast('Resetting to AP...'));
 }
-
-// 2D Gaze Joystick
-const pad=document.getElementById('joyPad'),knob=document.getElementById('joyKnob'),readout=document.getElementById('gazeReadout');
-let dragging=false,lastGazeSend=0;
-function sendGaze(x,y,force){
-  const now=Date.now();
-  if(!force && now-lastGazeSend<65)return;
-  lastGazeSend=now;
-  post('/api/gaze',{x:x.toFixed(2),y:y.toFixed(2)});
-}
-function updateJoy(cx,cy){
-  const rect=pad.getBoundingClientRect();
-  const rx=rect.width/2,ry=rect.height/2,maxR=rx-22;
-  let dx=cx-(rect.left+rx),dy=cy-(rect.top+ry);
-  const d=Math.hypot(dx,dy);
-  if(d>maxR){dx=dx*maxR/d;dy=dy*maxR/d;}
-  knob.style.left=(rx+dx)+'px';
-  knob.style.top=(ry+dy)+'px';
-  const nx=dx/maxR,ny=dy/maxR;
-  readout.textContent=`X: ${nx.toFixed(2)} | Y: ${ny.toFixed(2)}`;
-  sendGaze(nx,ny,false);
-}
-function centerGaze(){
-  knob.style.left='50%';knob.style.top='50%';
-  readout.textContent='X: 0.00 | Y: 0.00';
-  post('/api/gaze',{center:1});
-}
-function joyTap(){
-  if(curModeId>=2&&curModeId<=7)gameCmd('tap');
-  else doAction('tap');
-}
-pad.addEventListener('pointerdown',e=>{dragging=true;pad.setPointerCapture(e.pointerId);updateJoy(e.clientX,e.clientY);});
-pad.addEventListener('pointermove',e=>{if(dragging)updateJoy(e.clientX,e.clientY);});
-function endJoy(){
-  if(!dragging)return;dragging=false;
-  if(document.getElementById('springChk').checked)centerGaze();
-}
-pad.addEventListener('pointerup',endJoy);
-pad.addEventListener('pointercancel',endJoy);
-
-// Browser Gamepad / Xbox Controller Polling
-let curModeId=0;
-let gpEnabled=false,gpRaf=null,gpLastSend=0,gpCentered=true,gpPrevBtns=[];
-function toggleGamepad(on){
-  gpEnabled=on;
-  if(on){gpLoop();}
-  else{cancelAnimationFrame(gpRaf);document.getElementById('gpStatus').textContent='Gamepad: off';}
-}
-function gpLoop(){
-  if(!gpEnabled)return;
-  const pads=navigator.getGamepads?navigator.getGamepads():[];
-  let gp=null;for(const p of pads){if(p){gp=p;break;}}
-  const st=document.getElementById('gpStatus');
-  if(gp){
-    st.textContent='Connected: '+gp.id.slice(0,22);
-    const now=Date.now();
-    const ax=Math.abs(gp.axes[0]||0)>0.18?gp.axes[0]:0;
-    const ay=Math.abs(gp.axes[1]||0)>0.18?gp.axes[1]:0;
-    if(ax!==0||ay!==0){
-      if(now-gpLastSend>70){gpLastSend=now;gpCentered=false;post('/api/gaze',{x:ax.toFixed(2),y:ay.toFixed(2)});}
-    }else if(!gpCentered){gpCentered=true;centerGaze();}
-    const pressed=i=>gp.buttons[i]&&gp.buttons[i].pressed;
-    const edge=i=>pressed(i)&&!gpPrevBtns[i];
-    if(edge(0)){if(curModeId>=2&&curModeId<=7)gameCmd('tap');else doAction('blink');}
-    if(edge(1))doAction('tap');
-    if(edge(2))doAction('shake');
-    if(edge(3))doAction('next');
-    if(edge(12))setEmotion(1);
-    if(edge(13))setEmotion(7);
-    if(edge(14))setEmotion(3);
-    if(edge(15))setEmotion(2);
-    gpPrevBtns=gp.buttons.map(b=>b.pressed);
-  }else{st.textContent='Press any button on Xbox/Gamepad...';}
-  gpRaf=requestAnimationFrame(gpLoop);
-}
-
-// 128x64 Image-to-OLED Ditherer & Sketchpad
-const bmpC=document.getElementById('bmpCanvas'),bmpCtx=bmpC.getContext('2d');
-let loadedImg=null,drawing=false,lastPx=null;
-function clearCanvas(){
-  loadedImg=null;
-  bmpCtx.fillStyle='#000';bmpCtx.fillRect(0,0,128,64);
-}
-clearCanvas();
-document.getElementById('imgPick').addEventListener('change',e=>{
-  const f=e.target.files[0];if(!f)return;
-  const img=new Image();
-  img.onload=()=>{loadedImg=img;reprocessImg();URL.revokeObjectURL(img.src);};
-  img.src=URL.createObjectURL(f);
-});
-function reprocessImg(){
-  if(!loadedImg)return;
-  bmpCtx.fillStyle='#000';bmpCtx.fillRect(0,0,128,64);
-  const s=Math.min(128/loadedImg.width,64/loadedImg.height);
-  const w=Math.round(loadedImg.width*s),h=Math.round(loadedImg.height*s);
-  bmpCtx.drawImage(loadedImg,Math.floor((128-w)/2),Math.floor((64-h)/2),w,h);
-  const imgD=bmpCtx.getImageData(0,0,128,64),d=imgD.data;
-  const gray=new Float32Array(128*64);
-  const thr=Number(document.getElementById('threshRange').value);
-  const inv=document.getElementById('invertChk').checked;
-  const dith=document.getElementById('ditherChk').checked;
-  for(let i=0;i<128*64;i++){
-    let g=0.299*d[i*4]+0.587*d[i*4+1]+0.114*d[i*4+2];
-    gray[i]=inv?(255-g):g;
-  }
-  for(let y=0;y<64;y++){
-    for(let x=0;x<128;x++){
-      const idx=y*128+x,old=gray[idx],nv=old>=thr?255:0,err=old-nv;
-      gray[idx]=nv;
-      if(dith){
-        if(x+1<128)gray[idx+1]+=err*7/16;
-        if(y+1<64){
-          if(x>0)gray[idx+127]+=err*3/16;
-          gray[idx+128]+=err*5/16;
-          if(x+1<128)gray[idx+129]+=err/16;
-        }
-      }
-      const p=idx*4;d[p]=d[p+1]=d[p+2]=nv;d[p+3]=255;
-    }
-  }
-  bmpCtx.putImageData(imgD,0,0);
-}
-function canvasPos(e){
-  const r=bmpC.getBoundingClientRect();
-  return [Math.floor((e.clientX-r.left)*128/r.width),Math.floor((e.clientY-r.top)*64/r.height)];
-}
-function paintPt(x,y){
-  const erase=document.getElementById('eraseChk').checked;
-  bmpCtx.fillStyle=erase?'#000':'#fff';
-  bmpCtx.fillRect(x-1,y-1,2,2);
-}
-bmpC.addEventListener('pointerdown',e=>{drawing=true;bmpC.setPointerCapture(e.pointerId);const [x,y]=canvasPos(e);lastPx=[x,y];paintPt(x,y);});
-bmpC.addEventListener('pointermove',e=>{
-  if(!drawing)return;
-  const [x,y]=canvasPos(e);
-  if(lastPx){
-    const steps=Math.max(Math.abs(x-lastPx[0]),Math.abs(y-lastPx[1]),1);
-    for(let i=0;i<=steps;i++)paintPt(Math.round(lastPx[0]+(x-lastPx[0])*i/steps),Math.round(lastPx[1]+(y-lastPx[1])*i/steps));
-  }
-  lastPx=[x,y];
-});
-bmpC.addEventListener('pointerup',()=>{drawing=false;lastPx=null;});
-bmpC.addEventListener('pointercancel',()=>{drawing=false;lastPx=null;});
-
-function sendBitmap(){
-  const d=bmpCtx.getImageData(0,0,128,64).data;
-  let hex='';
-  for(let y=0;y<64;y++){
-    for(let bx=0;bx<16;bx++){
-      let byte=0;
-      for(let bit=0;bit<8;bit++){
-        const idx=(y*128+(bx*8+bit))*4;
-        if(d[idx]>127)byte|=(1<<bit);
-      }
-      hex+=byte.toString(16).padStart(2,'0');
-    }
-  }
-  post('/api/bitmap',{hex}).then(ok=>toast(ok?'Sent to OLED!':'Upload failed'));
-}
-function clearBitmap(){
-  post('/api/bitmap',{clear:1}).then(()=>toast('Back to Mochi eyes'));
-}
-
-// Web OTA Upload
 function uploadOta(){
-  const inp=document.getElementById('otaFile');
-  if(!inp.files.length){toast('Choose a .bin file first');return;}
-  const fd=new FormData();
-  fd.append('update',inp.files[0]);
+  const inp=g('otaFile');if(!inp.files.length){toast('Pick a .bin file');return;}
+  const fd=new FormData();fd.append('update',inp.files[0]);
   const xhr=new XMLHttpRequest();
-  const bar=document.getElementById('otaBar'),st=document.getElementById('otaStatus');
   xhr.upload.onprogress=e=>{
     if(e.lengthComputable){
-      const p=Math.round((e.loaded/e.total)*100);
-      bar.style.width=p+'%';
-      st.textContent=`Uploading... ${p}%`;
+      const p=Math.round(e.loaded*100/e.total);
+      g('otaBar').style.width=p+'%';g('otaSt').textContent='Uploading '+p+'%';
     }
   };
   xhr.onload=()=>{
     if(xhr.status===200){
-      bar.style.width='100%';
-      st.textContent='Flash complete! Rebooting (reloading in 6s)...';
+      g('otaBar').style.width='100%';g('otaSt').textContent='Done! Rebooting...';
       setTimeout(()=>location.reload(),6000);
-    }else{
-      st.textContent='OTA failed: '+xhr.responseText;
-    }
+    }else{g('otaSt').textContent='Error: '+xhr.responseText;}
   };
-  xhr.onerror=()=>{st.textContent='Upload error';};
-  xhr.open('POST','/api/ota',true);
-  xhr.send(fd);
+  xhr.onerror=()=>{g('otaSt').textContent='Upload error';};
+  xhr.open('POST','/api/ota',true);xhr.send(fd);
 }
-
-// Live Status Sync
 async function refreshStatus(){
+  const t0=performance.now();
   try{
-    const r=await fetch('/api/status');
-    if(!r.ok)return;
+    const r=await fetch('/api/status');if(!r.ok)return;
     const d=await r.json();
-    document.querySelectorAll('#emoGrid button').forEach(b=>{
-      b.classList.toggle('active',Number(b.dataset.emo)===d.emotion);
-    });
-    document.getElementById('autoBtn').textContent='Auto-Demo: '+(d.autoDemo?'ON':'OFF');
-    document.getElementById('autoBtn').classList.toggle('active',d.autoDemo);
-    document.getElementById('livingBtn').textContent='Living: '+(d.living?'ON':'OFF');
-    document.getElementById('livingBtn').classList.toggle('active',d.living);
-    if(d.botName){
-      document.getElementById('brandTitle').textContent=d.botName+' Studio';
-      document.getElementById('feedBtn').textContent='Feed '+d.botName;
-      document.title=d.botName+' Studio';
-    }
-    curModeId=d.modeId||0;
-    document.getElementById('clockBtn').classList.toggle('active',!!d.clockActive);
-    document.getElementById('modePill').textContent=d.mode;
-    document.getElementById('subStatus').textContent=EMO_NAMES[d.emotion]+' \u2022 '+d.ip;
-    document.getElementById('gameBest').textContent=
-      `Jump:${d.bestJump} Flap:${d.bestFlappy} Stack:${d.bestStack} Brk:${d.bestBreakout} Spc:${d.bestSpace} Rfx:${d.bestReflex?d.bestReflex+'ms':'--'}`;
+    const rtt=Math.max(1,Math.round(performance.now()-t0));
+    clockOn=!!d.clockActive;
+    document.querySelectorAll('#emoGrid button').forEach(b=>b.classList.toggle('active',Number(b.dataset.emo)===d.emotion));
+    g('livingBtn').textContent='Living: '+(d.living?'ON':'OFF');
+    g('livingBtn').classList.toggle('active',!!d.living);
+    g('autoBtn').textContent='Demo: '+(d.autoDemo?'ON':'OFF');
+    g('autoBtn').classList.toggle('active',!!d.autoDemo);
+    g('clockBtn').classList.toggle('active',clockOn);
+    if(d.botName){g('brandTitle').textContent=d.botName+' Console';document.title=d.botName+' Console';}
+    g('modePill').textContent=d.mode+' \u2022 '+rtt+'ms';
+    g('subStatus').textContent=(EMO[d.emotion]||'Idle')+' \u2022 '+d.ip;
     if(d.pomodoroActive){
       const m=String(Math.floor(d.pomodoroSec/60)).padStart(2,'0');
       const s=String(d.pomodoroSec%60).padStart(2,'0');
-      document.getElementById('pomoDisplay').textContent=`${m}:${s}`;
+      g('pomoDisplay').textContent=(d.pomodoroBreak?'BREAK ':'FOCUS ')+m+':'+s;
+      g('pomoDisplay').style.color=d.pomodoroBreak?'var(--good)':'var(--accent)';
     }else{
-      document.getElementById('pomoDisplay').textContent='READY';
+      g('pomoDisplay').textContent='READY';g('pomoDisplay').style.color='var(--accent)';
     }
-    const act=document.activeElement?document.activeElement.tagName:'';
-    if(act!=='INPUT'&&act!=='SELECT'){
-      document.getElementById('contrastRange').value=d.contrast;
-      document.getElementById('contrastVal').textContent=d.contrast;
-      document.getElementById('demoRange').value=d.demoMs;
-      document.getElementById('demoVal').textContent=(d.demoMs/1000).toFixed(1)+'s';
-      if(d.hungryMin!==undefined)document.getElementById('hungrySel').value=String(d.hungryMin);
-      document.getElementById('touchModeSel').value=d.touchMode;
-      document.getElementById('imuModeSel').value=d.imuMode;
-      document.getElementById('flipChk').checked=d.flip;
-      document.getElementById('lowPwrChk').checked=d.wifiLowPwr;
-      if(d.botName!==undefined)document.getElementById('botNameInp').value=d.botName;
-      if(d.userName!==undefined)document.getElementById('userNameInp').value=d.userName;
+    g('tFw').textContent='v'+d.fw;
+    g('tRtt').textContent=rtt+' ms';
+    g('tWifi').textContent=d.mode==='AP'?'SoftAP':(d.mode+' '+d.rssi+' dBm');
+    g('tIp').textContent=d.ip;
+    const cld=g('tCloud');
+    if(d.cloudOk){cld.textContent='Connected';cld.className='v ok';}
+    else if(d.cloudEn){cld.textContent='Enabled (Off)';cld.className='v bad';}
+    else{cld.textContent='Off';cld.className='v';}
+    g('tBatt').textContent=d.battPresent?(d.battPct+'% '+(d.battMv/1000).toFixed(2)+'V '+d.battState):'Not wired';
+    g('tImu').textContent=d.imu?(d.deskActive?'Desk':'Travel'):'None';
+    g('tHeap').textContent=d.cpuMhz+'MHz / '+Math.round(d.heap/1024)+'KB';
+    const tot=(d.udpRx||0)+(d.udpLost||0);
+    const loss=tot>0?((d.udpLost*100/tot).toFixed(1)+'%'):'0%';
+    g('tUdp').textContent=loss+' ('+(d.udpBuf||0)+'/'+(d.udpBufCap||24)+')';
+    g('tUp').textContent=d.uptime+'s';
+    g('tDev').textContent=d.deviceId||'--';
+    const tag=document.activeElement?document.activeElement.tagName:'';
+    if(tag!=='INPUT'&&tag!=='SELECT'){
+      g('cRange').value=d.contrast;g('cVal').textContent=d.contrast;
+      if(d.hungryMin!==undefined)g('hungrySel').value=String(d.hungryMin);
+      if(d.waterMin!==undefined)g('waterSel').value=String(d.waterMin);
+      g('touchSel').value=String(d.touchMode);
+      g('imuSel').value=String(d.imuMode);
+      g('flipChk').checked=!!d.flip;
+      g('lowPwrChk').checked=!!d.wifiLowPwr;
+      if(d.botName!==undefined)g('botInp').value=d.botName;
+      if(d.userName!==undefined)g('usrInp').value=d.userName;
     }
-    document.getElementById('tMode').textContent=d.mode;
-    document.getElementById('tIp').textContent=d.ip+' (mochi.local)';
-    document.getElementById('tRssi').textContent=d.mode==='AP'?'SoftAP':(d.rssi+' dBm');
-    document.getElementById('tCpu').textContent=d.cpuMhz+' MHz';
-    document.getElementById('tImu').textContent=d.imu?(d.deskActive?'Desk (0x68)':'Travel (0x68)'):'Not detected';
-    document.getElementById('tBatt').textContent=d.battPresent?(d.battPct+'% ('+(d.battMv/1000).toFixed(2)+'V) \u2022 '+d.battState):'Not wired';
-    document.getElementById('tHeap').textContent=Math.round(d.heap/1024)+' KB';
-    document.getElementById('tUp').textContent=d.uptime+'s';
-    document.getElementById('tFw').textContent='v'+d.fw;
   }catch(e){}
 }
 refreshStatus();
-setInterval(refreshStatus,1000);
+setInterval(refreshStatus,2500);
 if('serviceWorker' in navigator){navigator.serviceWorker.register('/sw.js').catch(()=>{});}
 </script>
 </body>
