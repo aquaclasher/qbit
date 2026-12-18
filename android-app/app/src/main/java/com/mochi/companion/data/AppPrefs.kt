@@ -40,6 +40,18 @@ class AppPrefs(context: Context) {
             prefs.edit().putInt("oled_tint", value.ordinal).apply()
         }
 
+    var vaultTreeUri: String
+        get() = prefs.getString("vault_tree_uri", "") ?: ""
+        set(value) {
+            prefs.edit().putString("vault_tree_uri", value.trim()).apply()
+        }
+
+    var vaultFolderLabel: String
+        get() = prefs.getString("vault_folder_label", "Private App Storage") ?: "Private App Storage"
+        set(value) {
+            prefs.edit().putString("vault_folder_label", value.ifBlank { "Private App Storage" }).apply()
+        }
+
     fun getSavedHosts(): List<String> {
         val raw = prefs.getString("saved_hosts", "mochi.local,192.168.4.1") ?: "mochi.local,192.168.4.1"
         return raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }.distinct()

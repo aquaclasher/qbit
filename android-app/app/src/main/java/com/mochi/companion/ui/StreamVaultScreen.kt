@@ -70,6 +70,9 @@ fun StreamVaultScreen(vm: MochiViewModel) {
     val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) vm.loadMediaUri(uri)
     }
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
+        if (uri != null) vm.linkVaultFolder(uri)
+    }
 
     var previewCollapsed by remember { mutableStateOf(false) }
     var showSaveClip by remember { mutableStateOf(false) }
@@ -349,6 +352,35 @@ fun StreamVaultScreen(vm: MochiViewModel) {
                                     onClick = { vm.updateStreamConfig(algo = a) },
                                     label = { Text(a.label, fontSize = 11.sp) }
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                MochiSectionCard(title = "Vault Storage Folder (Reachable in Files App)") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = if (vm.isCustomVaultLinked) {
+                                "Folder: ${vm.vaultFolderLabel} (saves .mxbm/.mclip + .png)"
+                            } else {
+                                "Private App Storage — link a folder like Documents/QBitVault so your stickers survive reinstalls and show in Files."
+                            },
+                            color = if (vm.isCustomVaultLinked) MochiCyan else MochiMuted,
+                            fontSize = 12.sp
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { folderPicker.launch(null) },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(if (vm.isCustomVaultLinked) "Change Folder" else "Choose Folder", fontSize = 12.sp)
+                            }
+                            if (vm.isCustomVaultLinked) {
+                                OutlinedButton(onClick = { vm.unlinkVaultFolder() }) {
+                                    Text("Reset", fontSize = 12.sp)
+                                }
                             }
                         }
                     }

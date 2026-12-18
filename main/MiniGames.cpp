@@ -24,6 +24,11 @@ MiniGames::MiniGames()
       streamCount_(0),
       streamFps_(12),
       nextStreamPopMs_(0),
+      streamBuffering_(false),
+      streamSeqInit_(false),
+      lastStreamSeq_(0),
+      streamRxCount_(0),
+      streamLostCount_(0),
       hasBitmap_(false),
       streamActive_(false),
       lastStreamMs_(0),
@@ -93,11 +98,13 @@ MiniGames::MiniGames()
 }
 
 void MiniGames::exitToFace() {
-    mode_         = AppMode::FACE;
-    streamActive_ = false;
-    streamCount_  = 0;
-    streamHead_   = 0;
-    streamTail_   = 0;
+    mode_            = AppMode::FACE;
+    streamActive_    = false;
+    streamBuffering_ = false;
+    streamSeqInit_   = false;
+    streamCount_     = 0;
+    streamHead_      = 0;
+    streamTail_      = 0;
 }
 
 void MiniGames::startJumpGame(uint32_t nowMs) {
@@ -156,42 +163,65 @@ void MiniGames::cycleGame(uint32_t nowMs) {
 void MiniGames::setCustomBitmap(const uint8_t* data1024) {
     if (data1024 == nullptr) return;
     memcpy(customBitmap_, data1024, sizeof(customBitmap_));
-    hasBitmap_    = true;
-    streamActive_ = false;
-    streamCount_  = 0;
-    streamHead_   = 0;
-    streamTail_   = 0;
-    mode_         = AppMode::BITMAP;
+    hasBitmap_       = true;
+    streamActive_    = false;
+    streamBuffering_ = false;
+    streamSeqInit_   = false;
+    streamCount_     = 0;
+    streamHead_      = 0;
+    streamTail_      = 0;
+    mode_            = AppMode::BITMAP;
 }
 
 void MiniGames::setStreamFrame(const uint8_t* data1024, uint32_t nowMs) {
     if (data1024 == nullptr) return;
     memcpy(customBitmap_, data1024, sizeof(customBitmap_));
-    hasBitmap_    = true;
-    streamActive_ = true;
-    streamCount_  = 0;
-    streamHead_   = 0;
-    streamTail_   = 0;
-    lastStreamMs_ = nowMs;
-    mode_         = AppMode::BITMAP;
+    if (!streamActive_) {
+        streamRxCount_   = 0;
+        streamLostCount_ = 0;
+    }
+    ++streamRxCount_;
+    hasBitmap_       = true;
+    streamActive_    = true;
+    streamBuffering_ = false;
+    streamSeqInit_   = false;
+    streamCount_     = 0;
+    streamHead_      = 0;
+    streamTail_      = 0;
+    lastStreamMs_    = nowMs;
+    mode_            = AppMode::BITMAP;
 }
 
-void MiniGames::pushStreamFrame(const uint8_t* data1024, uint8_t fps, uint32_t nowMs) {
+void MiniGames::pushStreamFrame(const uint8_t* data1024, uint8_t fps, uint8_t seq, uint32_t nowMs) {
     if (data1024 == nullptr) return;
     if (fps < 4) fps = 4;
     if (fps > 30) fps = 30;
     streamFps_ = fps;
-    uint32_t periodMs = 1000UL / streamFps_;
 
     if (!streamActive_) {
         memcpy(customBitmap_, data1024, sizeof(customBitmap_));
         hasBitmap_       = true;
         streamActive_    = true;
+        streamBuffering_ = true;
+        streamSeqInit_   = true;
+        lastStreamSeq_   = seq;
+        streamRxCount_   = 1;
+        streamLostCount_ = 0;
         streamCount_     = 0;
         streamHead_      = 0;
         streamTail_      = 0;
-        nextStreamPopMs_ = nowMs + periodMs;
+        nextStreamPopMs_ = nowMs;
     } else {
+        if (streamSeqInit_) {
+            uint8_t gap = static_cast<uint8_t>(seq - lastStreamSeq_ - 1U);
+            if (gap > 0 && gap < 64) {
+                streamLostCount_ += gap;
+            }
+        }
+        lastStreamSeq_ = seq;
+        streamSeqInit_ = true;
+        ++streamRxCount_;
+
         if (streamCount_ == STREAM_RING_CAP) {
             streamTail_ = static_cast<uint8_t>((streamTail_ + 1U) % STREAM_RING_CAP);
             --streamCount_;
@@ -199,6 +229,11 @@ void MiniGames::pushStreamFrame(const uint8_t* data1024, uint8_t fps, uint32_t n
         memcpy(streamRing_[streamHead_], data1024, 1024);
         streamHead_ = static_cast<uint8_t>((streamHead_ + 1U) % STREAM_RING_CAP);
         ++streamCount_;
+
+        if (streamBuffering_ && streamCount_ >= STREAM_PREBUF_TARGET) {
+            streamBuffering_ = false;
+            nextStreamPopMs_ = nowMs;
+        }
     }
 
     lastStreamMs_ = nowMs;
@@ -393,25 +428,49 @@ void MiniGames::onTap(uint32_t nowMs) {
 
 void MiniGames::updateAndRender(U8G2& display, uint32_t nowMs) {
     switch (mode_) {
-        case AppMode::BITMAP:
+        case AppMode::BITMAP: {
             if (streamActive_ && (nowMs - lastStreamMs_ >= 10000UL)) {
                 exitToFace();
                 break;
             }
-            if (streamActive_ && streamCount_ > 0 &&
-                static_cast<int32_t>(nowMs - nextStreamPopMs_) >= 0) {
-                memcpy(customBitmap_, streamRing_[streamTail_], 1024);
-                streamTail_      = static_cast<uint8_t>((streamTail_ + 1U) % STREAM_RING_CAP);
-                --streamCount_;
-                nextStreamPopMs_ = nowMs + (1000UL / (streamFps_ >= 4 ? streamFps_ : 12));
+            uint32_t periodMs = 1000UL / (streamFps_ >= 4 ? streamFps_ : 12);
+            if (streamActive_ && streamBuffering_) {
+                if (streamCount_ > 0 && static_cast<uint32_t>(nowMs - lastStreamMs_) >= 250UL) {
+                    streamBuffering_ = false;
+                    nextStreamPopMs_ = nowMs;
+                }
+            }
+            if (streamActive_ && !streamBuffering_) {
+                if (streamCount_ == 0) {
+                    if (static_cast<uint32_t>(nowMs - lastStreamMs_) >= 250UL) {
+                        streamBuffering_ = true;
+                    }
+                } else if (static_cast<int32_t>(nowMs - nextStreamPopMs_) >= 0) {
+                    memcpy(customBitmap_, streamRing_[streamTail_], 1024);
+                    streamTail_ = static_cast<uint8_t>((streamTail_ + 1U) % STREAM_RING_CAP);
+                    --streamCount_;
+                    nextStreamPopMs_ += periodMs;
+                    if (static_cast<int32_t>(nowMs - nextStreamPopMs_) >= static_cast<int32_t>(periodMs * 2UL)) {
+                        nextStreamPopMs_ = nowMs + periodMs;
+                    }
+                }
             }
             display.clearBuffer();
             display.setDrawColor(1);
             if (hasBitmap_) {
                 display.drawXBM(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, customBitmap_);
             }
+            if (streamActive_ && streamBuffering_) {
+                display.setDrawColor(0);
+                display.drawBox(105, 0, 23, 9);
+                display.setDrawColor(1);
+                display.drawFrame(105, 0, 23, 9);
+                display.setFont(u8g2_font_4x6_tf);
+                display.drawStr(108, 7, "BUF");
+            }
             display.sendBuffer();
             break;
+        }
         case AppMode::GAME_JUMP:
             renderJump(display);
             break;

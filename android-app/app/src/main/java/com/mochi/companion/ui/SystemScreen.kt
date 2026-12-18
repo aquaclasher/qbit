@@ -87,6 +87,22 @@ fun SystemScreen(vm: MochiViewModel) {
                         else "Not Wired"
                     )
                     KvRow("CPU / Heap", "${st.cpuMhz} MHz • ${st.heap / 1024} KB free")
+                    KvRow(
+                        "HTTP Loss (${vm.httpSampleCount})",
+                        "${"%.1f".format(vm.httpLossPct)}% (${vm.httpFailedCount} missed)"
+                    )
+                    val udpTotal = st.udpRx + st.udpLost
+                    val udpLossPct = if (udpTotal > 0L) (st.udpLost * 100f) / udpTotal.toFloat() else 0f
+                    KvRow(
+                        "UDP Stream Loss",
+                        if (!vm.connected) "--"
+                        else if (udpTotal == 0L) "0.0% (no stream)"
+                        else "${"%.1f".format(udpLossPct)}% (${st.udpLost}/${udpTotal})"
+                    )
+                    KvRow(
+                        "ESP32 Video Buffer",
+                        if (!vm.connected) "--" else "${st.udpBuf} / ${st.udpBufCap} frames"
+                    )
                     KvRow("Uptime / FW", "${st.uptime}s • ESP v${st.fw} • App v${BuildConfig.VERSION_NAME}")
                 }
             }
@@ -298,14 +314,43 @@ fun SystemScreen(vm: MochiViewModel) {
             }
         }
 
-        // 5. Wi-Fi Provisioning
+        // 5. Multi-SSID Wi-Fi Provisioning (Up to 5 saved networks)
         item {
-            MochiSectionCard(title = "Home Wi-Fi Credentials") {
+            MochiSectionCard(title = "Saved Wi-Fi Networks (${vm.savedWifiSsids.size}/5)") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (vm.savedWifiSsids.isNotEmpty()) {
+                        vm.savedWifiSsids.forEachIndexed { idx, s ->
+                            val isActive = s == vm.activeWifiSsid && s.isNotEmpty()
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (isActive) "$s (Connected)" else s,
+                                    color = if (isActive) MochiCyan else MochiText,
+                                    fontSize = 13.sp,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedButton(
+                                    onClick = { vm.deleteWifiNetwork(idx) },
+                                    enabled = vm.connected,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                ) { Text("Remove", fontSize = 11.sp) }
+                            }
+                        }
+                    } else {
+                        Text(
+                            "Add up to 5 Wi-Fi networks (Home, Hostel, Mobile Hotspot). Mochi connects to the strongest one automatically.",
+                            color = MochiMuted,
+                            fontSize = 11.sp
+                        )
+                    }
+
                     OutlinedTextField(
                         value = ssidInp,
                         onValueChange = { ssidInp = it },
-                        label = { Text("Home Wi-Fi SSID") },
+                        label = { Text("Wi-Fi SSID") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -318,18 +363,27 @@ fun SystemScreen(vm: MochiViewModel) {
                         modifier = Modifier.fillMaxWidth()
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = { vm.saveWifi(ssidInp, passInp) },
+                        OutlinedButton(
+                            onClick = {
+                                vm.addWifiNetwork(ssidInp, passInp, reboot = false)
+                                ssidInp = ""
+                                passInp = ""
+                            },
                             enabled = vm.connected,
                             modifier = Modifier.weight(1f)
-                        ) { Text("Save & Reboot", fontSize = 12.sp) }
+                        ) { Text("Add Network", fontSize = 11.sp) }
                         Button(
-                            onClick = { vm.resetWifi() },
+                            onClick = { vm.addWifiNetwork(ssidInp, passInp, reboot = true) },
                             enabled = vm.connected,
-                            colors = ButtonDefaults.buttonColors(containerColor = MochiRed),
                             modifier = Modifier.weight(1f)
-                        ) { Text("Reset AP", fontSize = 12.sp) }
+                        ) { Text("Add & Reboot", fontSize = 11.sp) }
                     }
+                    Button(
+                        onClick = { vm.resetWifi() },
+                        enabled = vm.connected,
+                        colors = ButtonDefaults.buttonColors(containerColor = MochiRed),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Clear All & Reset to AP", fontSize = 12.sp) }
                 }
             }
         }

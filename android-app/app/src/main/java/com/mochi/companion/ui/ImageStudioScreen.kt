@@ -300,11 +300,16 @@ fun ImageStudioScreen(vm: MochiViewModel) {
                                 onClick = { vm.undoPixelEdit() },
                                 enabled = vm.canUndo,
                                 modifier = Modifier.weight(1f)
-                            ) { Text("Undo Pixel", fontSize = 12.sp) }
+                            ) { Text("Undo", fontSize = 12.sp) }
+                            OutlinedButton(
+                                onClick = { vm.redoPixelEdit() },
+                                enabled = vm.canRedo,
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Redo", fontSize = 12.sp) }
                             OutlinedButton(
                                 onClick = { vm.clearStudioCanvas() },
                                 modifier = Modifier.weight(1f)
-                            ) { Text("Blank Canvas", fontSize = 12.sp) }
+                            ) { Text("Blank", fontSize = 12.sp) }
                         }
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),

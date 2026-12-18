@@ -125,7 +125,7 @@ jobs:
         run: |
           mkdir -p build_out dist_fw
           arduino-cli compile \
-            --fqbn esp32:esp32:esp32c3:CDCOnBoot=cdc,PartitionScheme=default \
+            --fqbn esp32:esp32:esp32c3:CDCOnBoot=cdc,PartitionScheme=min_spiffs \
             --output-dir build_out \
             main
           cp build_out/main.ino.bin "dist_fw/mochi-firmware-v${{ needs.prepare.outputs.version }}.bin"

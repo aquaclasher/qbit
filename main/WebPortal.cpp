@@ -95,6 +95,8 @@ void WebPortal::begin() {
     engine_.setDemoIntervalMs(demoMs);
     engine_.setHungryIntervalMin(hungryMin);
 
+    migrateLegacyWifi();
+
     setupRoutes();
     routesReady_ = true;
 
@@ -116,16 +118,103 @@ void WebPortal::begin() {
     }
 }
 
+void WebPortal::migrateLegacyWifi() {
+    String oldSsid = prefs_.getString("ssid", "");
+    oldSsid.trim();
+    if (oldSsid.length() > 0) {
+        addOrUpdateWifiSlot(oldSsid, prefs_.getString("pass", ""));
+        prefs_.remove("ssid");
+        prefs_.remove("pass");
+    }
+}
+
+bool WebPortal::addOrUpdateWifiSlot(const String& ssidIn, const String& pass) {
+    String ssid = ssidIn;
+    ssid.trim();
+    if (ssid.length() == 0) return false;
+
+    int8_t emptyIdx = -1;
+    for (uint8_t i = 0; i < MAX_WIFI_SLOTS; ++i) {
+        char sk[6], pk[6];
+        snprintf(sk, sizeof(sk), "w%us", static_cast<unsigned>(i));
+        snprintf(pk, sizeof(pk), "w%up", static_cast<unsigned>(i));
+        String cur = prefs_.getString(sk, "");
+        if (cur == ssid) {
+            prefs_.putString(pk, pass);
+            return true;
+        }
+        if (cur.length() == 0 && emptyIdx < 0) {
+            emptyIdx = static_cast<int8_t>(i);
+        }
+    }
+
+    uint8_t target = (emptyIdx >= 0) ? static_cast<uint8_t>(emptyIdx) : static_cast<uint8_t>(MAX_WIFI_SLOTS - 1);
+    if (emptyIdx < 0) {
+        for (uint8_t i = 0; i < MAX_WIFI_SLOTS - 1; ++i) {
+            char sk0[6], pk0[6], sk1[6], pk1[6];
+            snprintf(sk0, sizeof(sk0), "w%us", static_cast<unsigned>(i));
+            snprintf(pk0, sizeof(pk0), "w%up", static_cast<unsigned>(i));
+            snprintf(sk1, sizeof(sk1), "w%us", static_cast<unsigned>(i + 1));
+            snprintf(pk1, sizeof(pk1), "w%up", static_cast<unsigned>(i + 1));
+            prefs_.putString(sk0, prefs_.getString(sk1, ""));
+            prefs_.putString(pk0, prefs_.getString(pk1, ""));
+        }
+    }
+    char sk[6], pk[6];
+    snprintf(sk, sizeof(sk), "w%us", static_cast<unsigned>(target));
+    snprintf(pk, sizeof(pk), "w%up", static_cast<unsigned>(target));
+    prefs_.putString(sk, ssid);
+    prefs_.putString(pk, pass);
+    return true;
+}
+
+bool WebPortal::deleteWifiSlot(uint8_t idx) {
+    if (idx >= MAX_WIFI_SLOTS) return false;
+    for (uint8_t i = idx; i < MAX_WIFI_SLOTS - 1; ++i) {
+        char sk0[6], pk0[6], sk1[6], pk1[6];
+        snprintf(sk0, sizeof(sk0), "w%us", static_cast<unsigned>(i));
+        snprintf(pk0, sizeof(pk0), "w%up", static_cast<unsigned>(i));
+        snprintf(sk1, sizeof(sk1), "w%us", static_cast<unsigned>(i + 1));
+        snprintf(pk1, sizeof(pk1), "w%up", static_cast<unsigned>(i + 1));
+        String nextS = prefs_.getString(sk1, "");
+        String nextP = prefs_.getString(pk1, "");
+        if (nextS.length() > 0) {
+            prefs_.putString(sk0, nextS);
+            prefs_.putString(pk0, nextP);
+        } else {
+            prefs_.remove(sk0);
+            prefs_.remove(pk0);
+        }
+    }
+    char lastS[6], lastP[6];
+    snprintf(lastS, sizeof(lastS), "w%us", static_cast<unsigned>(MAX_WIFI_SLOTS - 1));
+    snprintf(lastP, sizeof(lastP), "w%up", static_cast<unsigned>(MAX_WIFI_SLOTS - 1));
+    prefs_.remove(lastS);
+    prefs_.remove(lastP);
+    return true;
+}
+
 void WebPortal::startWifiStack() {
     battery_.notifyLoadChange(millis());
-    String savedSsid = prefs_.getString("ssid", "");
-    String savedPass = prefs_.getString("pass", "");
+
+    String ssids[MAX_WIFI_SLOTS];
+    String passes[MAX_WIFI_SLOTS];
+    uint8_t slotCount = 0;
+    for (uint8_t i = 0; i < MAX_WIFI_SLOTS; ++i) {
+        char sk[6], pk[6];
+        snprintf(sk, sizeof(sk), "w%us", static_cast<unsigned>(i));
+        snprintf(pk, sizeof(pk), "w%up", static_cast<unsigned>(i));
+        String s = prefs_.getString(sk, "");
+        s.trim();
+        if (s.length() > 0) {
+            ssids[slotCount]  = s;
+            passes[slotCount] = prefs_.getString(pk, "");
+            ++slotCount;
+        }
+    }
 
     bool connected = false;
-    if (savedSsid.length() > 0) {
-        Serial.print(F("Connecting to Wi-Fi: "));
-        Serial.println(savedSsid);
-
+    if (slotCount > 0) {
         engine_.showBannerText("WIFI...", WIFI_CONNECT_TIMEOUT_MS);
         renderer_.render(engine_.getRenderEyes(),
                          engine_.getRenderMouth(),
@@ -138,7 +227,27 @@ void WebPortal::startWifiStack() {
         WiFi.setSleep(true); // Power-save modem sleep until WebApp / APK is active
         WiFi.setTxPower(wifiLowPwr_ ? WIFI_POWER_8_5dBm : WIFI_POWER_19_5dBm);
         WiFi.setHostname(MDNS_HOSTNAME);
-        WiFi.begin(savedSsid.c_str(), savedPass.c_str());
+
+        uint8_t chosenIdx = 0;
+        if (slotCount > 1) {
+            int nFound   = WiFi.scanNetworks(false, false);
+            int bestRssi = -999;
+            for (int n = 0; n < nFound; ++n) {
+                String cand = WiFi.SSID(n);
+                int rssi = WiFi.RSSI(n);
+                for (uint8_t s = 0; s < slotCount; ++s) {
+                    if (cand == ssids[s] && rssi > bestRssi) {
+                        bestRssi  = rssi;
+                        chosenIdx = s;
+                    }
+                }
+            }
+            WiFi.scanDelete();
+        }
+
+        Serial.print(F("Connecting to Wi-Fi: "));
+        Serial.println(ssids[chosenIdx]);
+        WiFi.begin(ssids[chosenIdx].c_str(), passes[chosenIdx].c_str());
 
         uint32_t startMs = millis();
         while (WiFi.status() != WL_CONNECTED &&
@@ -273,7 +382,7 @@ void WebPortal::update(uint32_t nowMs) {
 
 void WebPortal::pollUdpStream(uint32_t nowMs) {
     uint8_t pkt[1030];
-    for (uint8_t i = 0; i < 8; ++i) {
+    for (uint8_t i = 0; i < 16; ++i) {
         int packetSize = streamUdp_.parsePacket();
         if (packetSize <= 0) break;
 
@@ -287,7 +396,7 @@ void WebPortal::pollUdpStream(uint32_t nowMs) {
             pkt[0] == 'M' && pkt[1] == 'C' && pkt[2] == 'H' && pkt[3] == 'V') {
             markClientActive(nowMs);
             clockWeather_.exit();
-            games_.pushStreamFrame(pkt + 6, pkt[4], nowMs);
+            games_.pushStreamFrame(pkt + 6, pkt[4], pkt[5], nowMs);
         } else if (n == 1028 &&
                    pkt[0] == 'M' && pkt[1] == 'C' && pkt[2] == 'H' && pkt[3] == 'F') {
             markClientActive(nowMs);
@@ -326,6 +435,9 @@ void WebPortal::setupRoutes() {
     server_.on("/api/settings", HTTP_POST, [this]() { markClientActive(millis()); handleSettings(); });
     server_.on("/api/wifi", HTTP_POST, [this]() { markClientActive(millis()); handleWifiSave(); });
     server_.on("/api/wifi/reset", HTTP_POST, [this]() { markClientActive(millis()); handleWifiReset(); });
+    server_.on("/api/wifi/list", HTTP_GET, [this]() { markClientActive(millis()); handleWifiList(); });
+    server_.on("/api/wifi/add", HTTP_POST, [this]() { markClientActive(millis()); handleWifiAdd(); });
+    server_.on("/api/wifi/delete", HTTP_POST, [this]() { markClientActive(millis()); handleWifiDelete(); });
     server_.on(
         "/api/ota",
         HTTP_POST,
@@ -411,7 +523,7 @@ void WebPortal::handleStatus() {
     char      ipStr[20];
     snprintf(ipStr, sizeof(ipStr), "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
 
-    char json[800];
+    char json[880];
     snprintf(
         json,
         sizeof(json),
@@ -421,7 +533,8 @@ void WebPortal::handleStatus() {
         "\"modeId\":%u,\"bestJump\":%u,\"bestReflex\":%u,\"bestFlappy\":%u,"
         "\"bestStack\":%u,\"bestBreakout\":%u,\"bestSpace\":%u,"
         "\"battPresent\":%s,\"battMv\":%u,\"battPct\":%u,\"battState\":\"%s\","
-        "\"udpPort\":%u,\"pomodoroActive\":%s,\"pomodoroSec\":%lu,\"imu\":%s,\"mode\":\"%s\","
+        "\"udpPort\":%u,\"udpRx\":%lu,\"udpLost\":%lu,\"udpBuf\":%u,\"udpBufCap\":%u,"
+        "\"pomodoroActive\":%s,\"pomodoroSec\":%lu,\"imu\":%s,\"mode\":\"%s\","
         "\"ip\":\"%s\",\"rssi\":%d,\"cpuMhz\":%u,\"heap\":%lu,\"uptime\":%lu,\"fw\":\"%s\"}",
         static_cast<unsigned>(engine_.getEmotion()),
         engine_.isAutoDemo() ? "true" : "false",
@@ -450,6 +563,10 @@ void WebPortal::handleStatus() {
         static_cast<unsigned>(battery_.getPercent()),
         battery_.getStateLabel(),
         static_cast<unsigned>(STREAM_UDP_PORT),
+        static_cast<unsigned long>(games_.getStreamRxCount()),
+        static_cast<unsigned long>(games_.getStreamLostCount()),
+        static_cast<unsigned>(games_.getStreamBufCount()),
+        static_cast<unsigned>(games_.getStreamBufCap()),
         engine_.isPomodoroActive() ? "true" : "false",
         static_cast<unsigned long>(engine_.getPomodoroRemainingSec()),
         inputs_.isMpuPresent() ? "true" : "false",
@@ -725,12 +842,10 @@ void WebPortal::handleWifiSave() {
     String ssid = server_.arg("ssid");
     String pass = server_.arg("pass");
     ssid.trim();
-    if (ssid.length() == 0) {
+    if (!addOrUpdateWifiSlot(ssid, pass)) {
         server_.send(400, "text/plain", "empty ssid");
         return;
     }
-    prefs_.putString("ssid", ssid);
-    prefs_.putString("pass", pass);
     prefs_.putBool("wifiOn", true);
     server_.send(200, "text/plain", "saved, rebooting");
     rebootAtMs_ = millis() + 800UL;
@@ -739,9 +854,73 @@ void WebPortal::handleWifiSave() {
 void WebPortal::handleWifiReset() {
     prefs_.remove("ssid");
     prefs_.remove("pass");
+    for (uint8_t i = 0; i < MAX_WIFI_SLOTS; ++i) {
+        char sk[6], pk[6];
+        snprintf(sk, sizeof(sk), "w%us", static_cast<unsigned>(i));
+        snprintf(pk, sizeof(pk), "w%up", static_cast<unsigned>(i));
+        prefs_.remove(sk);
+        prefs_.remove(pk);
+    }
     prefs_.putBool("wifiOn", true);
     server_.send(200, "text/plain", "cleared, rebooting");
     rebootAtMs_ = millis() + 800UL;
+}
+
+void WebPortal::handleWifiList() {
+    char activeBuf[36];
+    activeBuf[0] = '\0';
+    if (!isApMode_ && WiFi.status() == WL_CONNECTED) {
+        sanitizeName(WiFi.SSID(), activeBuf, sizeof(activeBuf));
+    }
+
+    String json = "{\"active\":\"";
+    json += activeBuf;
+    json += "\",\"ssids\":[";
+    bool first = true;
+    for (uint8_t i = 0; i < MAX_WIFI_SLOTS; ++i) {
+        char sk[6];
+        snprintf(sk, sizeof(sk), "w%us", static_cast<unsigned>(i));
+        String s = prefs_.getString(sk, "");
+        if (s.length() == 0) continue;
+        char safe[36];
+        sanitizeName(s, safe, sizeof(safe));
+        if (!first) json += ',';
+        json += '"';
+        json += safe;
+        json += '"';
+        first = false;
+    }
+    json += "]}";
+    server_.send(200, "application/json", json);
+}
+
+void WebPortal::handleWifiAdd() {
+    String ssid = server_.arg("ssid");
+    String pass = server_.arg("pass");
+    bool reboot = !server_.hasArg("reboot") || (server_.arg("reboot").toInt() != 0);
+    if (!addOrUpdateWifiSlot(ssid, pass)) {
+        server_.send(400, "text/plain", "empty ssid");
+        return;
+    }
+    prefs_.putBool("wifiOn", true);
+    server_.send(200, "text/plain", reboot ? "saved, rebooting" : "ok");
+    if (reboot) {
+        rebootAtMs_ = millis() + 800UL;
+    }
+}
+
+void WebPortal::handleWifiDelete() {
+    if (!server_.hasArg("index")) {
+        server_.send(400, "text/plain", "missing index");
+        return;
+    }
+    int idx = server_.arg("index").toInt();
+    if (idx < 0 || idx >= MAX_WIFI_SLOTS) {
+        server_.send(400, "text/plain", "bad index");
+        return;
+    }
+    deleteWifiSlot(static_cast<uint8_t>(idx));
+    server_.send(200, "text/plain", "ok");
 }
 
 void WebPortal::handleOtaComplete() {

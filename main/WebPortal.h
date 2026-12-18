@@ -68,7 +68,12 @@ private:
     uint8_t  otaLastPct_;
     bool     otaFailed_;
 
+    static constexpr uint8_t MAX_WIFI_SLOTS = 5;
+
     static void sanitizeName(const String& in, char* out, size_t maxLen);
+    void migrateLegacyWifi();
+    bool addOrUpdateWifiSlot(const String& ssid, const String& pass);
+    bool deleteWifiSlot(uint8_t idx);
     void startWifiStack();
     void stopWifiStack();
     void setupRoutes();
@@ -95,6 +100,9 @@ private:
     void handleSettings();
     void handleWifiSave();
     void handleWifiReset();
+    void handleWifiList();
+    void handleWifiAdd();
+    void handleWifiDelete();
     void handleOtaComplete();
     void handleOtaUpload();
 };

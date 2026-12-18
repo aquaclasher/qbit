@@ -23,7 +23,12 @@ public:
     void cycleGame(uint32_t nowMs);
     void setCustomBitmap(const uint8_t* data1024);
     void setStreamFrame(const uint8_t* data1024, uint32_t nowMs);
-    void pushStreamFrame(const uint8_t* data1024, uint8_t fps, uint32_t nowMs);
+    void pushStreamFrame(const uint8_t* data1024, uint8_t fps, uint8_t seq, uint32_t nowMs);
+
+    uint32_t getStreamRxCount() const { return streamRxCount_; }
+    uint32_t getStreamLostCount() const { return streamLostCount_; }
+    uint8_t  getStreamBufCount() const { return streamCount_; }
+    uint8_t  getStreamBufCap() const { return STREAM_RING_CAP; }
 
     void setTilt(float x, float y);
     void onTap(uint32_t nowMs);
@@ -43,7 +48,8 @@ private:
         RESULT
     };
 
-    static constexpr uint8_t STREAM_RING_CAP = 4;
+    static constexpr uint8_t STREAM_RING_CAP      = 24;
+    static constexpr uint8_t STREAM_PREBUF_TARGET = 8;
 
     AppMode  mode_;
     uint8_t  customBitmap_[1024];
@@ -53,6 +59,11 @@ private:
     uint8_t  streamCount_;
     uint8_t  streamFps_;
     uint32_t nextStreamPopMs_;
+    bool     streamBuffering_;
+    bool     streamSeqInit_;
+    uint8_t  lastStreamSeq_;
+    uint32_t streamRxCount_;
+    uint32_t streamLostCount_;
     bool     hasBitmap_;
     bool     streamActive_;
     uint32_t lastStreamMs_;

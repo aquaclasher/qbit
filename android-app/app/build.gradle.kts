@@ -9,8 +9,8 @@ android {
     compileSdk = 34
 
     defaultConfig {
-        val mochiVersionName = System.getenv("MOCHI_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "2.7.1"
-        val mochiVersionCode = System.getenv("MOCHI_VERSION_CODE")?.toIntOrNull() ?: 20701
+        val mochiVersionName = System.getenv("MOCHI_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "2.8.0"
+        val mochiVersionCode = System.getenv("MOCHI_VERSION_CODE")?.toIntOrNull() ?: 20800
 
         applicationId = "com.mochi.companion"
         minSdk = 26
@@ -80,6 +80,7 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.2")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.6")
     implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.documentfile:documentfile:1.0.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }

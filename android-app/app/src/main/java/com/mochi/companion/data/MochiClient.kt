@@ -77,6 +77,10 @@ class MochiClient {
                     battPct = j.optInt("battPct", 0),
                     battState = j.optString("battState", "Not Wired"),
                     udpPort = j.optInt("udpPort", 4210),
+                    udpRx = j.optLong("udpRx", 0L),
+                    udpLost = j.optLong("udpLost", 0L),
+                    udpBuf = j.optInt("udpBuf", 0),
+                    udpBufCap = j.optInt("udpBufCap", 24),
                     pomodoroActive = j.optBoolean("pomodoroActive", false),
                     pomodoroSec = j.optLong("pomodoroSec", 0L),
                     imu = j.optBoolean("imu", false),
@@ -121,6 +125,40 @@ class MochiClient {
 
     suspend fun clearBitmap(host: String): Result<String> =
         postForm(host, "/api/bitmap", mapOf("clear" to "1"))
+
+    suspend fun fetchWifiList(host: String): Result<Pair<List<String>, String>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val req = Request.Builder()
+                    .url("${normalizeBaseUrl(host)}/api/wifi/list")
+                    .get()
+                    .build()
+                http.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                    val j = JSONObject(resp.body?.string() ?: "{}")
+                    val active = j.optString("active", "")
+                    val arr = j.optJSONArray("ssids")
+                    val list = mutableListOf<String>()
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val s = arr.optString(i, "")
+                            if (s.isNotEmpty()) list.add(s)
+                        }
+                    }
+                    list.toList() to active
+                }
+            }
+        }
+
+    suspend fun addWifi(host: String, ssid: String, pass: String, reboot: Boolean): Result<String> =
+        postForm(
+            host,
+            "/api/wifi/add",
+            mapOf("ssid" to ssid, "pass" to pass, "reboot" to if (reboot) "1" else "0")
+        )
+
+    suspend fun deleteWifi(host: String, index: Int): Result<String> =
+        postForm(host, "/api/wifi/delete", mapOf("index" to index.toString()))
 
     suspend fun sendUdpFrame(
         host: String,

@@ -74,7 +74,7 @@ jobs:
         run: |
           mkdir -p build_out
           arduino-cli compile \
-            --fqbn esp32:esp32:esp32c3:CDCOnBoot=cdc,PartitionScheme=default \
+            --fqbn esp32:esp32:esp32c3:CDCOnBoot=cdc,PartitionScheme=min_spiffs \
             --output-dir build_out \
             main
 

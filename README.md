@@ -68,7 +68,7 @@ Grab the latest pre-built **Android APK** (`MochiCompanion-v*.apk`) and **ESP32-
 
 ### Firmware (`main/`)
 1. Install **ESP32 Arduino Core** (`esp32:esp32`) and the **`U8g2`** library.
-2. Select board **`ESP32C3 Dev Module`** (`USB CDC On Boot: Enabled`, `Partition Scheme: Default 4MB with spiffs`) and upload [main/main.ino](main/main.ino).
+2. Select board **`ESP32C3 Dev Module`** (`USB CDC On Boot: Enabled`, `Partition Scheme: Minimal SPIFFS (1.9MB APP with OTA/128KB SPIFFS)`) and upload [main/main.ino](main/main.ino).
 
 ### Android Companion App (`android-app/`)
 Requires JDK 21 and Android SDK (`compileSdk 34`):

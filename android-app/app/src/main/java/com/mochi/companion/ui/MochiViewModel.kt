@@ -1,11 +1,13 @@
 package com.mochi.companion.ui
 
 import android.app.Application
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import androidx.documentfile.provider.DocumentFile
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -72,7 +74,27 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
     var frameRev by mutableIntStateOf(0)
         private set
     private val undoStack = ArrayDeque<ByteArray>()
+    private val redoStack = ArrayDeque<ByteArray>()
     var canUndo by mutableStateOf(false)
+        private set
+    var canRedo by mutableStateOf(false)
+        private set
+
+    // Network loss & reachable Vault folder + Multi-SSID state
+    private val httpPollHistory = ArrayDeque<Boolean>()
+    var httpLossPct by mutableFloatStateOf(0f)
+        private set
+    var httpFailedCount by mutableIntStateOf(0)
+        private set
+    var httpSampleCount by mutableIntStateOf(0)
+        private set
+    var vaultFolderLabel by mutableStateOf(prefs.vaultFolderLabel)
+        private set
+    var isCustomVaultLinked by mutableStateOf(vault.isUsingCustomFolder())
+        private set
+    var savedWifiSsids by mutableStateOf<List<String>>(emptyList())
+        private set
+    var activeWifiSsid by mutableStateOf("")
         private set
 
     // Video / GIF Streamer & Vault state
@@ -175,10 +197,14 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 val res = client.fetchStatus(host)
                 if (res.isSuccess) {
+                    val wasConnected = connected
                     consecutivePollFailures = 0
+                    recordHttpPoll(true)
                     status = res.getOrThrow()
                     connected = true
+                    if (!wasConnected) refreshWifiList()
                 } else {
+                    recordHttpPoll(false)
                     consecutivePollFailures++
                     if (consecutivePollFailures >= 3) {
                         connected = false
@@ -187,6 +213,14 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
                 delay(if (isStreaming) 4000L else 1500L)
             }
         }
+    }
+
+    private fun recordHttpPoll(ok: Boolean) {
+        if (httpPollHistory.size >= 50) httpPollHistory.removeFirst()
+        httpPollHistory.addLast(ok)
+        httpSampleCount = httpPollHistory.size
+        httpFailedCount = httpPollHistory.count { !it }
+        httpLossPct = (httpFailedCount * 100f) / httpSampleCount.coerceAtLeast(1)
     }
 
     private fun startPreviewTicker() {
@@ -236,6 +270,10 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
         savedHosts = prefs.getSavedHosts()
         client.invalidateUdpHostCache()
         consecutivePollFailures = 0
+        httpPollHistory.clear()
+        httpSampleCount = 0
+        httpFailedCount = 0
+        httpLossPct = 0f
         refreshStatusNow()
     }
 
@@ -362,13 +400,45 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
         firePost("/api/settings", params, "Settings saved")
     }
 
-    fun saveWifi(ssid: String, pass: String) {
-        if (ssid.trim().isEmpty()) {
+    fun refreshWifiList() {
+        viewModelScope.launch {
+            client.fetchWifiList(host).onSuccess { (list, active) ->
+                savedWifiSsids = list
+                activeWifiSsid = active
+            }
+        }
+    }
+
+    fun addWifiNetwork(ssid: String, pass: String, reboot: Boolean) {
+        val clean = ssid.trim()
+        if (clean.isEmpty()) {
             showToast("Enter Wi-Fi SSID")
             return
         }
-        firePost("/api/wifi", mapOf("ssid" to ssid.trim(), "pass" to pass), "Saved Wi-Fi — rebooting Mochi...")
+        viewModelScope.launch {
+            val res = client.addWifi(host, clean, pass, reboot)
+            if (res.isSuccess) {
+                showToast(if (reboot) "Saved $clean — rebooting Mochi..." else "Saved $clean (up to 5 slots)")
+                if (!reboot) refreshWifiList()
+            } else {
+                showToast(res.exceptionOrNull()?.message ?: "Failed to save Wi-Fi")
+            }
+        }
     }
+
+    fun deleteWifiNetwork(index: Int) {
+        viewModelScope.launch {
+            val res = client.deleteWifi(host, index)
+            if (res.isSuccess) {
+                showToast("Removed Wi-Fi network")
+                refreshWifiList()
+            } else {
+                showToast(res.exceptionOrNull()?.message ?: "Failed to remove Wi-Fi")
+            }
+        }
+    }
+
+    fun saveWifi(ssid: String, pass: String) = addWifiNetwork(ssid, pass, reboot = true)
 
     fun resetWifi() = firePost("/api/wifi/reset", emptyMap(), "Reset to MochiBot-Setup AP")
 
@@ -467,6 +537,8 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
         if (undoStack.size >= 15) undoStack.removeFirst()
         undoStack.addLast(currentFrame.copyOf())
         canUndo = true
+        redoStack.clear()
+        canRedo = false
     }
 
     fun paintPixel(px: Int, py: Int, drawWhite: Boolean, radius: Int) {
@@ -476,8 +548,21 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
 
     fun undoPixelEdit() {
         if (undoStack.isEmpty()) return
+        if (redoStack.size >= 15) redoStack.removeFirst()
+        redoStack.addLast(currentFrame.copyOf())
         currentFrame = undoStack.removeLast()
         canUndo = undoStack.isNotEmpty()
+        canRedo = true
+        frameRev++
+    }
+
+    fun redoPixelEdit() {
+        if (redoStack.isEmpty()) return
+        if (undoStack.size >= 15) undoStack.removeFirst()
+        undoStack.addLast(currentFrame.copyOf())
+        currentFrame = redoStack.removeLast()
+        canUndo = true
+        canRedo = redoStack.isNotEmpty()
         frameRev++
     }
 
@@ -498,7 +583,9 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun clearUndo() {
         undoStack.clear()
+        redoStack.clear()
         canUndo = false
+        canRedo = false
     }
 
     fun sendStudioFrameToMochi() {
@@ -678,6 +765,7 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
             var idx = 0
             var seq = 0
             val periodMs = (1000L / fpsSnapshot).coerceAtLeast(40L)
+            val burstLimit = if (useBuffered && total > 1) minOf(8, total) else 0
             while (isActive && isStreaming) {
                 val t0 = System.currentTimeMillis()
                 val frameBytes = if (idx < srcSnap.size) {
@@ -690,12 +778,14 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
                 } else {
                     vaultSnap.getOrElse(idx) { activeStreamPreviewFrame }
                 }
+                val pktSeq = seq
+                seq++
                 client.sendUdpFrame(
                     host = host,
                     port = udpPort,
                     frame1024 = frameBytes,
                     fps = fpsSnapshot,
-                    seq = seq++,
+                    seq = pktSeq,
                     useBufferedHeader = useBuffered
                 )
                 activeStreamPreviewFrame = frameBytes
@@ -706,7 +796,11 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
                     if (loop) idx = 0 else break
                 }
                 val spent = System.currentTimeMillis() - t0
-                val sleepMs = (periodMs - spent).coerceAtLeast(5L)
+                val sleepMs = if (pktSeq < burstLimit) {
+                    (18L - spent).coerceAtLeast(2L)
+                } else {
+                    (periodMs - spent).coerceAtLeast(5L)
+                }
                 delay(sleepMs)
             }
             if (isStreaming) {
@@ -819,6 +913,48 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
             val all = vault.loadAll()
             withContext(Dispatchers.Main) {
                 vaultItems = all
+            }
+        }
+    }
+
+    fun linkVaultFolder(treeUri: Uri) {
+        val app = getApplication<Application>()
+        runCatching {
+            app.contentResolver.takePersistableUriPermission(
+                treeUri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+        }
+        val label = DocumentFile.fromTreeUri(app, treeUri)?.name ?: "QBitVault"
+        viewModelScope.launch(Dispatchers.IO) {
+            val ok = vault.migrateToTree(treeUri)
+            val all = vault.loadAll()
+            withContext(Dispatchers.Main) {
+                if (ok) {
+                    prefs.vaultTreeUri = treeUri.toString()
+                    prefs.vaultFolderLabel = label
+                    vaultFolderLabel = label
+                    isCustomVaultLinked = true
+                    vaultItems = all
+                    showToast("Vault linked to $label (with PNG exports!)")
+                } else {
+                    showToast("Could not access selected folder")
+                }
+            }
+        }
+    }
+
+    fun unlinkVaultFolder() {
+        viewModelScope.launch(Dispatchers.IO) {
+            vault.setTreeUri(null)
+            prefs.vaultTreeUri = ""
+            prefs.vaultFolderLabel = "Private App Storage"
+            val all = vault.loadAll()
+            withContext(Dispatchers.Main) {
+                vaultFolderLabel = "Private App Storage"
+                isCustomVaultLinked = false
+                vaultItems = all
+                showToast("Switched back to Private App Storage")
             }
         }
     }
