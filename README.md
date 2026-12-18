@@ -1,21 +1,90 @@
 # QBit
 
-A custom-remixed **QBit** desktop/keychain companion enclosure and firmware build (**Option C**), engineered for clean 3D printability, modular internal assembly, and reliable electronics packaging.
+[![Latest Release](https://img.shields.io/github/v/release/aquaclasher/qbit?style=flat-square&color=38BDF8)](https://github.com/aquaclasher/qbit/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflow/status/aquaclasher/qbit/ci.yml?style=flat-square&label=build)](https://github.com/aquaclasher/qbit/actions/workflows/ci.yml)
+[![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/Hardware-CC%20BY--NC--SA%204.0-A855F7?style=flat-square)](LICENSE)
 
-## Hardware Overview
+A custom-remixed **QBit** desktop & keychain companion bot built around an **ESP32-C3 SuperMini**, **1.3" SH1106 OLED**, **MPU-6050 IMU**, **TTP223 capacitive touch sensor**, and a native **Android Companion App**.
 
-- **MCU:** ESP32-C3 SuperMini
-- **Display:** 1.3" SH1106 OLED
-- **IMU:** MPU6050 6-axis motion sensor
-- **Touch Input:** TTP223 capacitive touch sensor
-- **Power:** TP4056 USB-C charger + LiPo battery
+---
 
-## Hardware Modifications (Over Original Design)
+## Features at a Glance
+
+- **Organic Procedural Eye Engine:** Smooth spring-interpolated animations with natural blinking, saccadic look-around darts, tilt gaze, shake-to-dizzy, upside-down sleepy detection, and 12 expressions (`Idle`, `Happy`, `Angry`, `Sus`, `Love`, `Surprised`, `Dizzy`, `Sleepy`, `Crying`, `Wink`, `Shy`, `Hungry/Eating`).
+- **Animated Comic Speech Bubbles:** Inflate/deflate comic panels beside the centered mouth, including multi-beat feeding sequences (`NOM...` → `CRUNCH!` → `NOM NOM!` → `YUM! <3`).
+- **6 On-Device Mini-Games:** *Mochi Jump*, *Reaction Reflex*, *Flappy Mochi*, *Tower Stacker*, *Tilt Breakout*, and *Space Shooter*.
+- **Desk Utilities & Power Smarts:** Built-in NTP Clock & Weather screen, Pomodoro focus timer, optional TP4056 + GPIO 0 battery telemetry, and automatic STA Wi-Fi modem-sleep when idle.
+- **Native Android Companion App (`android-app/`):**
+  - Auto-discovery via `mochi.local` (mDNS) or SoftAP (`MochiBot-Setup` / `192.168.4.1`) with full offline mode.
+  - **OLED Image Studio:** 7 1-bit dithering/edge engines (*Atkinson*, *Serpentine Floyd-Steinberg*, *Bayer 4×4 & 8×8*, *Adaptive Manga*, *Sobel Neon Outline*, *Otsu Logo*), unsharp mask sharpening, local contrast enhancement, sticky pinch/drag framing, lockable pixel brush/eraser, and **Offline Vault**.
+  - **Live Video / GIF Streamer:** One-time decode with real-time pinch/zoom/pan framing and 4-frame buffered UDP streaming (`port 4210`).
+  - **Built-In Updates:** 1-tap App self-update and wireless ESP32-C3 firmware OTA from [GitHub Releases](https://github.com/aquaclasher/qbit/releases/latest).
+
+---
+
+## Hardware & Pinout
+
+| Component | Connection / Spec | Notes |
+|---|---|---|
+| **MCU** | ESP32-C3 SuperMini | 80 MHz CPU target for battery efficiency |
+| **Display** | 1.3" SH1106 128×64 I2C OLED | `SDA = GPIO 8`, `SCL = GPIO 9`, Addr `0x3C` |
+| **Motion Sensor** | MPU-6050 6-Axis IMU | Shared I2C (`GPIO 8 / 9`, Addr `0x68`), auto-recovery |
+| **Touch Sensor** | TTP223 Capacitive Pad | `GPIO 3` (active HIGH) |
+| **Power (Optional)** | TP4056 USB-C + LiPo + 2× 100kΩ Divider | Midpoint to `GPIO 0` for voltage, %, charging & low-battery state |
+
+---
+
+## Enclosure Modifications (Option C Remix)
 
 - **4-Rail Electronics Carrier:** Symmetrical 2-bottom + 2-upper slide-on rail system (`0.20 mm` slip clearance) with solidified walls/shelves and open `3.0 × 2.5 mm` wire-routing U-notches.
 - **Hand-Pin Locking System:** Dedicated hand-pin locking interface and stepped friction lip for secure enclosure assembly.
 - **Lowered Exterior Visor:** Watertight, deeply fused exterior visor shading the top OLED flex ribbon while preserving internal clearance.
 - **Cleaned Manifold Geometry:** Audited and repaired meshes (`0` non-manifold edges across all exported printable STLs in `parts/QBit/export/`), restored OLED standoff posts, and refined TTP223 wire-routing clearance.
+
+---
+
+## Touch Controls (TTP223)
+
+| Context | Gesture | Action |
+|---|---|---|
+| **Face Screen** | **Direct Hold** (`>= 450 ms`) | Pet Mochi (`LOVE` + `"PURR~"`) |
+| **Face Screen** | **1× Tap** | Feed if hungry / Wake if sleepy / Configured mode |
+| **Face Screen** | **2× Tap** | Next mood |
+| **Face Screen** | **3× Tap** | Toggle Wi-Fi ON / OFF |
+| **Face Screen** | **4× Tap** | Open Games Menu |
+| **Face Screen** | **Tap → Release → Hold** (`>= 550 ms`) | Open On-Device OLED Menu |
+| **OLED Menu** | **1× Tap / 2× Tap / Hold** | Down / Up (circular wrap) / Select |
+| **Mini-Games / Stream** | **1× Tap / Hold** (`>= 800 ms`) | Action / Exit back to Face |
+
+---
+
+## Downloads
+
+Grab the latest pre-built **Android APK** (`MochiCompanion-v*.apk`) and **ESP32-C3 OTA Binary** (`mochi-firmware-v*.bin`) from **[GitHub Releases](https://github.com/aquaclasher/qbit/releases/latest)**.
+
+---
+
+## Building from Source
+
+### Firmware (`main/`)
+1. Install **ESP32 Arduino Core** (`esp32:esp32`) and the **`U8g2`** library.
+2. Select board **`ESP32C3 Dev Module`** (`USB CDC On Boot: Enabled`, `Partition Scheme: Default 4MB with spiffs`) and upload [main/main.ino](main/main.ino).
+
+### Android Companion App (`android-app/`)
+Requires JDK 21 and Android SDK (`compileSdk 34`):
+```bash
+cd android-app
+./gradlew assembleDebug
+```
+
+---
+
+## Repository Layout
+
+- `main/` — ESP32-C3 firmware, animation engine, mini-games, UDP stream receiver & embedded WebApp
+- `android-app/` — Native Kotlin + Jetpack Compose Android Companion App
+- `parts/QBit/export/printable/` — Ready-to-slice Option C STL/3MF enclosure files
+- `scripts/` — CAD / mesh verification utilities
 
 ## Attribution
 
@@ -25,44 +94,6 @@ This project is a remix based on the original **QBIT** design by [SeanChangX](ht
 
 - **Hardware & Derivative Files (`LICENSE`):** All remixed 3D models, CAD/Blender files, and assets derived from `SeanChangX/QBIT` are licensed under the **Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0)** license.
 - **Original Scripts (`scripts/LICENSE`):** All original scripts in `scripts/` are licensed under the **Apache License 2.0** (Copyright © 2026 Swapnil).
-
-## Firmware (`main/`)
-
-Modular procedural companion-bot eye animation engine targeting the **ESP32-C3 SuperMini** + **1.3" SH1106 I2C OLED (`0x3C`, `SDA = GPIO 8`, `SCL = GPIO 9`)** + **MPU-6050 (`0x68`)** + **TTP223 Touch (`GPIO 3`)**, plus optional **TP4056 + 100k/100k voltage divider battery sensing (`GPIO 0`)**.
-
-- **12 Expressions + Living Beats:** Idle (with blinks & saccades), Happy, Angry, Sus, Love, Surprised, Dizzy, Sleepy (`Zzz`), Crying, Wink, Shy blush, Hungry/Eating comic sequence (`NOM...` → `CRUNCH!` → `NOM NOM!` → `YUM! <3`).
-- **TTP223 Touch Gestures (Face screen):**
-  - `Direct Hold (>= 450 ms)`: Affectionate Pet (`LOVE` + `"PURR~"`)
-  - `1× Tap`: Contextual (Feed if hungry / Wake if sleepy / Configured mode)
-  - `2× Tap`: Next mood | `3× Tap`: Wi-Fi ON/OFF | `4× Tap`: Games Menu
-  - `Tap → Release → Hold (>= 550 ms)`: Open On-Device OLED Menu (`1× Tap = Down`, `2× Tap = Up`, `Hold = Select`, circular wrap)
-- **Dual Wireless Streaming & Power Management:** Built-in WebApp + OTA server (`mochi.local`), automatic STA Wi-Fi modem-sleep when no client is active (15s idle timeout), and 4-frame buffered UDP OLED streaming on port `4210`.
-
-## Android Companion App (`android-app/`)
-
-Native Kotlin + Jetpack Compose `.apk` (`com.mochi.companion`) pre-configured to check **`aquaclasher/qbit`** GitHub Releases for 1-tap APK self-updates and wireless ESP32 `.bin` OTA updates:
-
-- **OLED Image Studio:** 7 1-bit dithering/edge engines (Atkinson, Serpentine Floyd-Steinberg, Bayer 4×4 & 8×8, Adaptive Manga, Sobel Neon Outline, Otsu Logo), unsharp mask, CLAHE-lite local contrast, sticky OLED preview with pinch/drag framing, lockable pixel brush/eraser, and Offline Vault.
-- **Video / GIF Live Streamer:** One-time compact decode with live zero-reencode pinch/zoom/pan framing and buffered UDP streaming (`MCHV` packets) to the OLED.
-
-## Automated GitHub Releases & Signing Keystore Setup
-
-Pushing any tag matching `v*` (for example `v2.7.1`) runs [.github/workflows/release.yml](.github/workflows/release.yml) to compile and attach both `MochiCompanion-v<ver>.apk` and `mochi-firmware-v<ver>.bin` to GitHub Releases.
-
-1. Generate a one-time Android release keystore locally (**do not commit `.jks` files** — ignored by `.gitignore`):
-   ```bash
-   keytool -genkey -v -keystore mochi-release.jks -alias mochi -keyalg RSA -keysize 2048 -validity 10000
-   ```
-2. Base64-encode `mochi-release.jks` and add these 4 Repository Secrets under **GitHub → Settings → Secrets and variables → Actions**:
-   - `MOCHI_KEYSTORE_BASE64` (base64 contents of `mochi-release.jks`)
-   - `MOCHI_KEYSTORE_PASS`
-   - `MOCHI_KEY_ALIAS` (`mochi`)
-   - `MOCHI_KEY_PASS`
-3. Tag and push a release:
-   ```bash
-   git tag v2.7.1
-   git push origin main v2.7.1
-   ```
 
 ## Disclaimer
 
