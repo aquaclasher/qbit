@@ -374,6 +374,7 @@ void InputProvider::pollTouch(EmotionEngine& engine,
     // 0. Inside Clock & Weather view: any tap exits back to Face
     if (clockActive) {
         if (!lastTouchPressed_ && pressed) {
+            touchLongHandled_ = true;
             if (cb.onExitClock) cb.onExitClock();
         }
         tapSeqCount_      = 0;
@@ -437,7 +438,7 @@ void InputProvider::pollTouch(EmotionEngine& engine,
         engine.notifyInteraction();
     } else if (pressed) {
         if (tapSeqCount_ == 0) {
-            if (!petHoldActive_ && (nowMs - touchDownMs_ >= 450)) {
+            if (!touchLongHandled_ && !petHoldActive_ && (nowMs - touchDownMs_ >= 450)) {
                 petHoldActive_    = true;
                 touchLongHandled_ = true;
                 lastPetRefreshMs_ = nowMs;
