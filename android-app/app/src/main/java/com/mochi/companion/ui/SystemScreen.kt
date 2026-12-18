@@ -3,18 +3,31 @@ package com.mochi.companion.ui
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -86,176 +99,103 @@ fun SystemScreen(vm: MochiViewModel) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // 1. Live Telemetry
+        // 1. Telemetry (clean summary + Stats for Nerds)
         item {
-            MochiSectionCard(title = "Live Device Telemetry") {
+            MochiSectionCard(title = "Device Status") {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val transportLabel = when (vm.transportMode) {
+                        TransportMode.LAN -> "LAN (${st.mode})"
+                        TransportMode.CLOUD -> "Cloud TLS"
+                        TransportMode.OFFLINE -> "Offline"
+                    }
+                    KvRow("Transport", transportLabel)
                     KvRow(
-                        "Transport",
-                        when (vm.transportMode) {
-                            TransportMode.LAN -> "Local Wi-Fi (${st.mode})"
-                            TransportMode.CLOUD -> "Cloud MQTT TLS"
-                            TransportMode.OFFLINE -> "Offline"
-                        }
+                        "Latency",
+                        if (!vm.connected || vm.latencyMs <= 0) "--"
+                        else "${vm.latencyMs} ms"
                     )
-                    KvRow("Status", if (vm.connected) "Online (${st.mode})" else "Offline")
                     KvRow(
-                        "ESP32 Cloud",
-                        if (!vm.connected) vm.cloudStateLabel
-                        else if (st.cloudOk) "Connected (${st.deviceId})"
-                        else if (st.cloudEn) "Enabled (Offline • ${st.deviceId})"
-                        else "Off (${st.deviceId})"
-                    )
-                    KvRow("IP / Host", "${st.ip} (${vm.host})")
-                    KvRow("Signal (RSSI)", if (st.mode == "AP") "SoftAP" else "${st.rssi} dBm")
-                    KvRow(
-                        "MPU-6050 IMU",
+                        "Battery",
                         if (!vm.connected) "--"
-                        else if (st.imu) (if (st.deskActive) "Desk (0x68)" else "Travel (0x68)")
-                        else "Not detected"
-                    )
-                    KvRow(
-                        "Battery (GPIO0)",
-                        if (!vm.connected) "--"
-                        else if (st.battPresent) "${st.battPct}% (${"%.2f".format(st.battMv / 1000f)}V) • ${st.battState}"
+                        else if (st.battPresent) "${st.battPct}% (${st.battState})"
                         else "Not Wired"
                     )
-                    KvRow("CPU / Heap", "${st.cpuMhz} MHz • ${st.heap / 1024} KB free")
-                    KvRow(
-                        "HTTP Loss (${vm.httpSampleCount})",
-                        "${"%.1f".format(vm.httpLossPct)}% (${vm.httpFailedCount} missed)"
-                    )
-                    val udpTotal = st.udpRx + st.udpLost
-                    val udpLossPct = if (udpTotal > 0L) (st.udpLost * 100f) / udpTotal.toFloat() else 0f
-                    KvRow(
-                        "UDP Stream Loss",
-                        if (!vm.connected) "--"
-                        else if (udpTotal == 0L) "0.0% (no stream)"
-                        else "${"%.1f".format(udpLossPct)}% (${st.udpLost}/${udpTotal})"
-                    )
-                    KvRow(
-                        "ESP32 Video Buffer",
-                        if (!vm.connected) "--" else "${st.udpBuf} / ${st.udpBufCap} frames"
-                    )
-                    KvRow("Uptime / FW", "${st.uptime}s • ESP v${st.fw} • App v${BuildConfig.VERSION_NAME}")
-                }
-            }
-        }
+                    KvRow("Version", "FW v${st.fw} • App v${BuildConfig.VERSION_NAME}")
 
-        // 2. GitHub Releases Auto-Updater & Dual OTA
-        item {
-            MochiSectionCard(title = "GitHub Auto-Updates & Wireless OTA") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = repoInp,
-                        onValueChange = { repoInp = it },
-                        label = { Text("Public GitHub Repo (owner/repo)") },
-                        placeholder = { Text("e.g. aquaclasher/qbit") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Check for updates on launch", fontSize = 13.sp)
+                        Text("Stats for Nerds", fontSize = 12.sp, color = MochiCyan, fontWeight = FontWeight.Medium)
                         Switch(
-                            checked = vm.autoCheckUpdates,
-                            onCheckedChange = { c ->
-                                vm.updateGithubConfig(repoInp, c)
-                            }
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = {
-                                vm.updateGithubConfig(repoInp, vm.autoCheckUpdates)
-                                vm.showToast("Saved GitHub repo")
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) { Text("Save Repo", fontSize = 12.sp) }
-                        Button(
-                            onClick = {
-                                vm.updateGithubConfig(repoInp, vm.autoCheckUpdates)
-                                vm.checkForUpdates(silent = false)
-                            },
-                            enabled = !vm.isCheckingUpdate,
-                            modifier = Modifier.weight(1f)
-                        ) { Text(if (vm.isCheckingUpdate) "Checking..." else "Check Now", fontSize = 12.sp) }
-                    }
-
-                    Text(vm.updateStatusText, color = MochiCyan, fontSize = 12.sp)
-
-                    if (vm.updateProgress >= 0f) {
-                        LinearProgressIndicator(
-                            progress = { vm.updateProgress.coerceIn(0f, 1f) },
-                            modifier = Modifier.fillMaxWidth()
+                            checked = vm.statsForNerds,
+                            onCheckedChange = { vm.toggleStatsForNerds(it) }
                         )
                     }
 
-                    val rel = vm.releaseInfo
-                    if (rel != null) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = { vm.installRemoteApkUpdate() },
-                                enabled = rel.apkUrl != null && vm.updateProgress < 0f,
-                                modifier = Modifier.weight(1f)
-                            ) { Text("Install APK (${rel.tagName})", fontSize = 11.sp, maxLines = 1) }
-
-                            Button(
-                                onClick = { vm.flashRemoteFirmwareOta() },
-                                enabled = rel.fwBinUrl != null && vm.transportMode == TransportMode.LAN && vm.updateProgress < 0f,
-                                modifier = Modifier.weight(1f)
-                            ) { Text("Flash ESP32 FW", fontSize = 11.sp, maxLines = 1) }
+                    AnimatedVisibility(visible = vm.statsForNerds) {
+                        Column(
+                            modifier = Modifier.padding(top = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            KvRow("IP / Host", "${st.ip} (${vm.host})")
+                            KvRow("RSSI", if (st.mode == "AP") "SoftAP" else "${st.rssi} dBm")
+                            KvRow(
+                                "IMU",
+                                if (!vm.connected) "--"
+                                else if (st.imu) (if (st.deskActive) "Desk (0x68)" else "Travel (0x68)")
+                                else "Not detected"
+                            )
+                            KvRow(
+                                "Battery mV",
+                                if (!vm.connected || !st.battPresent) "--"
+                                else "${st.battMv} mV"
+                            )
+                            KvRow("CPU / Heap", "${st.cpuMhz} MHz • ${st.heap / 1024} KB free")
+                            KvRow(
+                                "HTTP Loss (${vm.httpSampleCount})",
+                                "${"%.1f".format(vm.httpLossPct)}% (${vm.httpFailedCount} missed)"
+                            )
+                            val udpTotal = st.udpRx + st.udpLost
+                            val udpLossPct = if (udpTotal > 0L) (st.udpLost * 100f) / udpTotal.toFloat() else 0f
+                            KvRow(
+                                "UDP Loss",
+                                if (!vm.connected) "--"
+                                else if (udpTotal == 0L) "0.0%"
+                                else "${"%.1f".format(udpLossPct)}% (${st.udpLost}/${udpTotal})"
+                            )
+                            KvRow(
+                                "Video Buffer",
+                                if (!vm.connected) "--" else "${st.udpBuf} / ${st.udpBufCap} frames"
+                            )
+                            KvRow(
+                                "ESP32 Cloud",
+                                if (!vm.connected) vm.cloudStateLabel
+                                else if (st.cloudOk) "Connected"
+                                else if (st.cloudEn) "Enabled (Offline)"
+                                else "Off"
+                            )
+                            KvRow("Device ID", st.deviceId.ifBlank { vm.cloudConfig.deviceId.ifBlank { "--" } })
+                            KvRow("Uptime", "${st.uptime}s")
                         }
                     }
-
-                    OutlinedButton(
-                        onClick = { binPicker.launch(arrayOf("application/octet-stream", "*/*")) },
-                        enabled = vm.transportMode == TransportMode.LAN && vm.updateProgress < 0f,
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("Flash Local .bin File (Wireless Web OTA)", fontSize = 12.sp) }
                 }
             }
         }
 
-        // 3. Identity & Boot Greeting
+        // 2. Display, Touch & Reminders
         item {
-            MochiSectionCard(title = "Companion & Owner Names") {
+            CollapsibleSectionCard(
+                title = "Display, Touch & Reminders",
+                badge = "H2O: ${if (st.waterMin == 0) "Off" else "${st.waterMin}m"}"
+            ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = botNameInp,
-                            onValueChange = { if (it.length <= 14) botNameInp = it },
-                            label = { Text("Bot Name") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = userNameInp,
-                            onValueChange = { if (it.length <= 14) userNameInp = it },
-                            label = { Text("Your Name") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    Button(
-                        onClick = { vm.saveIdentity(botNameInp, userNameInp) },
-                        enabled = vm.connected,
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("Save Names & Greet Me") }
-                }
-            }
-        }
-
-        // 4. Display, Touch, Feed & IMU Settings
-        item {
-            MochiSectionCard(title = "Display, Touch & Personality") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("OLED Brightness: ${brightness.roundToInt()}", fontSize = 12.sp)
+                    Text("Brightness: ${brightness.roundToInt()}", fontSize = 12.sp)
                     Slider(
                         value = brightness,
                         onValueChange = { brightness = it },
@@ -265,7 +205,7 @@ fun SystemScreen(vm: MochiViewModel) {
                         }
                     )
 
-                    Text("Auto-Demo Speed: ${"%.1f".format(demoMs / 1000f)}s", fontSize = 12.sp)
+                    Text("Demo Speed: ${"%.1f".format(demoMs / 1000f)}s", fontSize = 12.sp)
                     Slider(
                         value = demoMs,
                         onValueChange = { demoMs = it },
@@ -275,7 +215,7 @@ fun SystemScreen(vm: MochiViewModel) {
                         }
                     )
 
-                    Text("Feed Me Frequency", color = MochiMuted, fontSize = 11.sp)
+                    Text("Feed Me Interval", color = MochiMuted, fontSize = 11.sp)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -290,7 +230,22 @@ fun SystemScreen(vm: MochiViewModel) {
                             }
                     }
 
-                    Text("TTP223 Single-Tap Behavior", color = MochiMuted, fontSize = 11.sp)
+                    Text("Water Reminder", color = MochiMuted, fontSize = 11.sp)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(0 to "Off", 30 to "30m", 45 to "45m", 60 to "60m", 90 to "90m", 120 to "120m")
+                            .forEach { (mins, lbl) ->
+                                FilterChip(
+                                    selected = st.waterMin == mins,
+                                    onClick = { vm.updateSettings(mapOf("waterMin" to mins.toString())) },
+                                    label = { Text(lbl, fontSize = 11.sp) }
+                                )
+                            }
+                    }
+
+                    Text("Single-Tap Action", color = MochiMuted, fontSize = 11.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(0 to "Cycle", 1 to "Pet", 2 to "Boop").forEach { (m, lbl) ->
                             FilterChip(
@@ -302,7 +257,7 @@ fun SystemScreen(vm: MochiViewModel) {
                         }
                     }
 
-                    Text("IMU Sensitivity Mode", color = MochiMuted, fontSize = 11.sp)
+                    Text("IMU Mode", color = MochiMuted, fontSize = 11.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(0 to "Auto", 1 to "Desk", 2 to "Keychain").forEach { (m, lbl) ->
                             FilterChip(
@@ -346,31 +301,65 @@ fun SystemScreen(vm: MochiViewModel) {
                             }
                         )
                     }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("App Launch Animation", fontSize = 13.sp)
+                        Switch(
+                            checked = vm.showSplash,
+                            onCheckedChange = { vm.toggleShowSplash(it) }
+                        )
+                    }
+
+                    if (vm.statsForNerds) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { vm.doAction("water") },
+                                enabled = vm.connected,
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Test Water", fontSize = 11.sp) }
+                            OutlinedButton(
+                                onClick = { vm.doAction("battlow") },
+                                enabled = vm.connected,
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Test Low", fontSize = 11.sp) }
+                            OutlinedButton(
+                                onClick = { vm.doAction("battfull") },
+                                enabled = vm.connected,
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Test Full", fontSize = 11.sp) }
+                        }
+                    }
                 }
             }
         }
 
-        // 5. Any-Network Cloud Access (HiveMQ Cloud MQTT over TLS)
+        // 3. Any-Network Cloud Access (Private MQTT TLS)
         item {
-            MochiSectionCard(title = "Any-Network Cloud Access (MQTT TLS)") {
+            val cloudBadge = when {
+                vm.cloudBrokerConnected && vm.cloudBotOnline -> "Online"
+                vm.cloudConfig.enabled -> "ON"
+                else -> "OFF"
+            }
+            CollapsibleSectionCard(
+                title = "Cloud Access (MQTT TLS)",
+                badge = cloudBadge
+            ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Status: ${vm.cloudStateLabel}",
+                        text = vm.cloudStateLabel,
                         color = if (vm.cloudBrokerConnected && vm.cloudBotOnline) MochiGreen else MochiCyan,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = "Use a free HiveMQ Cloud Serverless cluster (port 8883) so your phone automatically fails over from home Wi-Fi to mobile data anywhere.",
-                        color = MochiMuted,
-                        fontSize = 11.sp
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Enable Cloud Access", fontSize = 13.sp)
+                        Text("Enable Cloud", fontSize = 13.sp)
                         Switch(
                             checked = cldEnabledInp,
                             onCheckedChange = { cldEnabledInp = it }
@@ -381,7 +370,7 @@ fun SystemScreen(vm: MochiViewModel) {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Force Cloud Mode (Test on Home Wi-Fi)", fontSize = 12.sp)
+                        Text("Force Cloud Mode", fontSize = 12.sp)
                         Switch(
                             checked = cldForceInp,
                             onCheckedChange = { cldForceInp = it }
@@ -390,7 +379,7 @@ fun SystemScreen(vm: MochiViewModel) {
                     OutlinedTextField(
                         value = cldHostInp,
                         onValueChange = { cldHostInp = it },
-                        label = { Text("Broker Host (e.g. xxx.s1.eu.hivemq.cloud)") },
+                        label = { Text("Broker Host") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -398,7 +387,7 @@ fun SystemScreen(vm: MochiViewModel) {
                         OutlinedTextField(
                             value = cldPortInp,
                             onValueChange = { cldPortInp = it.filter { ch -> ch.isDigit() }.take(5) },
-                            label = { Text("TLS Port") },
+                            label = { Text("Port") },
                             singleLine = true,
                             modifier = Modifier.weight(0.38f)
                         )
@@ -414,14 +403,14 @@ fun SystemScreen(vm: MochiViewModel) {
                         OutlinedTextField(
                             value = cldUserInp,
                             onValueChange = { cldUserInp = it },
-                            label = { Text("MQTT Username") },
+                            label = { Text("Username") },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
                         OutlinedTextField(
                             value = cldPassInp,
                             onValueChange = { cldPassInp = it },
-                            label = { Text("MQTT Password") },
+                            label = { Text("Password") },
                             singleLine = true,
                             visualTransformation = PasswordVisualTransformation(),
                             modifier = Modifier.weight(1f)
@@ -442,20 +431,142 @@ fun SystemScreen(vm: MochiViewModel) {
                         OutlinedButton(
                             onClick = { vm.saveCloudConfigOnPhone(buildCloudCfg()) },
                             modifier = Modifier.weight(1f)
-                        ) { Text("Save on Phone", fontSize = 11.sp) }
+                        ) { Text("Phone Only", fontSize = 11.sp) }
                         Button(
                             onClick = { vm.syncCloudConfigToMochi(buildCloudCfg()) },
                             enabled = vm.transportMode == TransportMode.LAN,
-                            modifier = Modifier.weight(1f)
-                        ) { Text("Sync to Mochi (LAN)", fontSize = 11.sp) }
+                            modifier = Modifier.weight(1.3f)
+                        ) { Text("Save & Sync to QBit", fontSize = 11.sp) }
+                    }
+                    if (vm.statsForNerds) {
+                        Text(
+                            text = "Saves on phone & syncs enabled state to ESP32 over LAN. Disabling frees ~45 KB TLS RAM.",
+                            color = MochiMuted,
+                            fontSize = 11.sp
+                        )
                     }
                 }
             }
         }
 
-        // 6. Multi-SSID Wi-Fi Provisioning (Up to 5 saved networks)
+        // 4. Updates & Wireless OTA
         item {
-            MochiSectionCard(title = "Saved Wi-Fi Networks (${vm.savedWifiSsids.size}/5)") {
+            CollapsibleSectionCard(
+                title = "Updates & OTA",
+                badge = "v${BuildConfig.VERSION_NAME}"
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = repoInp,
+                        onValueChange = { repoInp = it },
+                        label = { Text("GitHub Repo (owner/repo)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Check on launch", fontSize = 13.sp)
+                        Switch(
+                            checked = vm.autoCheckUpdates,
+                            onCheckedChange = { c ->
+                                vm.updateGithubConfig(repoInp, c)
+                            }
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                vm.updateGithubConfig(repoInp, vm.autoCheckUpdates)
+                                vm.showToast("Saved repo")
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Save", fontSize = 12.sp) }
+                        Button(
+                            onClick = {
+                                vm.updateGithubConfig(repoInp, vm.autoCheckUpdates)
+                                vm.checkForUpdates(silent = false)
+                            },
+                            enabled = !vm.isCheckingUpdate,
+                            modifier = Modifier.weight(1f)
+                        ) { Text(if (vm.isCheckingUpdate) "Checking..." else "Check Now", fontSize = 12.sp) }
+                    }
+
+                    Text(vm.updateStatusText, color = MochiCyan, fontSize = 12.sp)
+
+                    if (vm.updateProgress >= 0f) {
+                        LinearProgressIndicator(
+                            progress = { vm.updateProgress.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    val rel = vm.releaseInfo
+                    if (rel != null) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { vm.installRemoteApkUpdate() },
+                                enabled = rel.apkUrl != null && vm.updateProgress < 0f,
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Install APK (${rel.tagName})", fontSize = 11.sp, maxLines = 1) }
+
+                            Button(
+                                onClick = { vm.flashRemoteFirmwareOta() },
+                                enabled = rel.fwBinUrl != null && vm.transportMode == TransportMode.LAN && vm.updateProgress < 0f,
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Flash FW", fontSize = 11.sp, maxLines = 1) }
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = { binPicker.launch(arrayOf("application/octet-stream", "*/*")) },
+                        enabled = vm.transportMode == TransportMode.LAN && vm.updateProgress < 0f,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Flash Local .bin (LAN OTA)", fontSize = 12.sp) }
+                }
+            }
+        }
+
+        // 5. Names
+        item {
+            CollapsibleSectionCard(
+                title = "Companion & Owner Names",
+                badge = st.botName
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = botNameInp,
+                            onValueChange = { if (it.length <= 14) botNameInp = it },
+                            label = { Text("Bot Name") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = userNameInp,
+                            onValueChange = { if (it.length <= 14) userNameInp = it },
+                            label = { Text("Your Name") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Button(
+                        onClick = { vm.saveIdentity(botNameInp, userNameInp) },
+                        enabled = vm.connected,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Save Names") }
+                }
+            }
+        }
+
+        // 6. Multi-SSID Wi-Fi
+        item {
+            CollapsibleSectionCard(
+                title = "Saved Wi-Fi Networks",
+                badge = "${vm.savedWifiSsids.size}/5"
+            ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (vm.savedWifiSsids.isNotEmpty()) {
                         vm.savedWifiSsids.forEachIndexed { idx, s ->
@@ -478,12 +589,6 @@ fun SystemScreen(vm: MochiViewModel) {
                                 ) { Text("Remove", fontSize = 11.sp) }
                             }
                         }
-                    } else {
-                        Text(
-                            "Add up to 5 Wi-Fi networks (Home, Hostel, Mobile Hotspot). Mochi connects to the strongest one automatically.",
-                            color = MochiMuted,
-                            fontSize = 11.sp
-                        )
                     }
 
                     OutlinedTextField(
@@ -510,7 +615,7 @@ fun SystemScreen(vm: MochiViewModel) {
                             },
                             enabled = vm.transportMode == TransportMode.LAN,
                             modifier = Modifier.weight(1f)
-                        ) { Text("Add Network", fontSize = 11.sp) }
+                        ) { Text("Add", fontSize = 11.sp) }
                         Button(
                             onClick = { vm.addWifiNetwork(ssidInp, passInp, reboot = true) },
                             enabled = vm.transportMode == TransportMode.LAN,
@@ -522,7 +627,63 @@ fun SystemScreen(vm: MochiViewModel) {
                         enabled = vm.transportMode == TransportMode.LAN,
                         colors = ButtonDefaults.buttonColors(containerColor = MochiRed),
                         modifier = Modifier.fillMaxWidth()
-                    ) { Text("Clear All & Reset to AP", fontSize = 12.sp) }
+                    ) { Text("Reset Wi-Fi to AP", fontSize = 12.sp) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CollapsibleSectionCard(
+    title: String,
+    badge: String? = null,
+    initiallyExpanded: Boolean = false,
+    content: @Composable () -> Unit
+) {
+    var expanded by remember { mutableStateOf(initiallyExpanded) }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MochiCard),
+        border = BorderStroke(1.dp, MochiBorder)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = title.uppercase(),
+                    color = MochiMuted,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.8.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                if (!badge.isNullOrBlank()) {
+                    Text(
+                        text = badge,
+                        color = MochiCyan,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(end = 6.dp)
+                    )
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = if (expanded) "Collapse" else "Expand",
+                    tint = MochiMuted
+                )
+            }
+            AnimatedVisibility(visible = expanded) {
+                Column(modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp)) {
+                    Spacer(Modifier.height(2.dp))
+                    content()
                 }
             }
         }

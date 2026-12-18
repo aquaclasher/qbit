@@ -37,7 +37,8 @@ void EyeRenderer::render(const EyePair& eyes,
                          bool winkClosed,
                          uint16_t bannerElapsedMs,
                          uint16_t bannerRemainingMs,
-                         bool bannerOnRight) {
+                         bool bannerOnRight,
+                         const RenderExtras* extras) {
     display_.clearBuffer();
     display_.setDrawColor(1);
 
@@ -45,11 +46,33 @@ void EyeRenderer::render(const EyePair& eyes,
     drawSingleEye(eyes.right, false, emotion, animPhaseMs, winkClosed);
 
     bool hasSpeech = (bannerText != nullptr && bannerText[0] != '\0');
-    bool isTalking = hasSpeech && (emotion != EmotionID::EATING);
+    bool isYawning = (extras != nullptr && extras->specialAnim == SpecialAnim::WAKE_YAWN &&
+                      extras->specialElapsedMs < 1100U);
+    bool isTalking = hasSpeech && !isYawning && (emotion != EmotionID::EATING);
 
     // Mouth stays naturally centered; speech bubble docks cleanly at bottom-left or bottom-right
-    drawMouth(mouth, emotion, animPhaseMs, isTalking);
+    if (isYawning) {
+        drawYawnMouth(mouth, extras->specialElapsedMs);
+    } else {
+        drawMouth(mouth, emotion, animPhaseMs, isTalking);
+    }
     drawMoodParticles(eyes, emotion, animPhaseMs);
+
+    if (extras != nullptr) {
+        if (extras->specialAnim == SpecialAnim::WATER_REMIND) {
+            drawWaterGlass(extras->specialElapsedMs, false);
+        } else if (extras->specialAnim == SpecialAnim::WATER_DRINK &&
+                   extras->specialElapsedMs < 1600U) {
+            drawWaterGlass(extras->specialElapsedMs, true);
+        } else if (extras->specialAnim == SpecialAnim::BATT_LOW) {
+            drawBatteryBuddy(extras->specialElapsedMs, false);
+        } else if (extras->specialAnim == SpecialAnim::BATT_FULL) {
+            drawBatteryBuddy(extras->specialElapsedMs, true);
+        }
+        if (extras->pomodoroActive) {
+            drawPomodoroHud(*extras);
+        }
+    }
 
     if (hasSpeech) {
         drawBanner(bannerText, bannerElapsedMs, bannerRemainingMs, bannerOnRight);
@@ -721,6 +744,190 @@ void EyeRenderer::drawBanner(const char* bannerText,
             } else {
                 display_.drawStr(drawX + 4, drawY + 8, vis1);
             }
+        }
+    }
+}
+
+void EyeRenderer::drawPomodoroHud(const RenderExtras& ex) {
+    display_.setDrawColor(0);
+    display_.drawBox(0, 0, SCREEN_WIDTH, 10);
+    display_.setDrawColor(1);
+
+    uint32_t mins = ex.pomodoroRemSec / 60UL;
+    uint32_t secs = ex.pomodoroRemSec % 60UL;
+    char lbl[12];
+    snprintf(
+        lbl,
+        sizeof(lbl),
+        "%c %02lu:%02lu",
+        ex.pomodoroIsBreak ? 'B' : 'F',
+        static_cast<unsigned long>(mins),
+        static_cast<unsigned long>(secs)
+    );
+    display_.setFont(u8g2_font_5x7_tf);
+    display_.drawStr(2, 7, lbl);
+
+    constexpr int16_t BAR_X = 44;
+    constexpr int16_t BAR_Y = 2;
+    constexpr int16_t BAR_W = 81;
+    constexpr int16_t BAR_H = 5;
+    display_.drawRFrame(BAR_X, BAR_Y, BAR_W, BAR_H, 2);
+    uint8_t pct = (ex.pomodoroPct > 100) ? 100 : ex.pomodoroPct;
+    int16_t fillW = static_cast<int16_t>(((BAR_W - 2) * pct) / 100);
+    if (fillW > 0) {
+        display_.drawBox(BAR_X + 1, BAR_Y + 1, fillW, BAR_H - 2);
+    }
+}
+
+void EyeRenderer::drawWaterGlass(uint16_t elapsedMs, bool drinking) {
+    display_.setDrawColor(1);
+
+    if (!drinking) {
+        // Expand-in animation with gentle overshoot settle (0 -> 112% -> 100%)
+        int16_t scale = 100;
+        if (elapsedMs < 320U) {
+            scale = static_cast<int16_t>((static_cast<uint32_t>(elapsedMs) * 112UL) / 320UL);
+        } else if (elapsedMs < 460U) {
+            scale = static_cast<int16_t>(112 - (((elapsedMs - 320U) * 12U) / 140U));
+        }
+        int16_t h       = (22 * scale) / 100;
+        int16_t topHalf = (9 * scale) / 100;
+        int16_t botHalf = (7 * scale) / 100;
+        if (h < 3 || topHalf < 2) return;
+
+        int16_t bob  = ((elapsedMs >> 8) & 0x01) ? -1 : 0;
+        int16_t cx   = 113;
+        int16_t botY = 58 + bob;
+        int16_t topY = botY - h;
+
+        // Clear small silhouette so glass stays crisp over background
+        display_.setDrawColor(0);
+        display_.drawBox(cx - topHalf - 2, topY - 2, topHalf * 2 + 4, h + 4);
+        display_.setDrawColor(1);
+
+        // Glass outline
+        display_.drawLine(cx - topHalf, topY, cx - botHalf, botY);
+        display_.drawLine(cx + topHalf, topY, cx + botHalf, botY);
+        display_.drawLine(cx - botHalf, botY, cx + botHalf, botY);
+
+        // Sloshing animated water fill (~75% full)
+        int16_t fillH = (h * 74) / 100;
+        if (fillH >= 2) {
+            int16_t surfY = botY - fillH;
+            int16_t slosh = ((elapsedMs / 240U) & 0x01) ? 1 : -1;
+            int16_t curHalf = botHalf + (((topHalf - botHalf) * fillH) / h) - 1;
+            if (curHalf < 1) curHalf = 1;
+            display_.drawBox(cx - curHalf, surfY + 1, curHalf * 2 + 1, fillH - 2);
+            display_.drawLine(cx - curHalf, surfY + (slosh > 0 ? 1 : 0),
+                              cx + curHalf, surfY + (slosh > 0 ? 0 : 1));
+            // Rising fizz bubbles carved inside water
+            display_.setDrawColor(0);
+            int16_t bOff1 = static_cast<int16_t>((elapsedMs / 130U) % static_cast<uint16_t>(fillH > 3 ? fillH - 2 : 2));
+            display_.drawPixel(cx - 2, botY - 2 - bOff1);
+            int16_t bOff2 = static_cast<int16_t>(((elapsedMs + 250U) / 150U) % static_cast<uint16_t>(fillH > 3 ? fillH - 2 : 2));
+            display_.drawPixel(cx + 2, botY - 2 - bOff2);
+            display_.setDrawColor(1);
+        }
+        return;
+    }
+
+    // Drinking animation: glide glass toward mouth, tilt, and visibly drain 100% -> 0%
+    uint16_t p = (elapsedMs > 1500U) ? 1500U : elapsedMs;
+    int16_t cx   = 112 - static_cast<int16_t>((static_cast<uint32_t>(p) * 24UL) / 1500UL);
+    int16_t botY = 56 - static_cast<int16_t>((static_cast<uint32_t>(p) * 4UL) / 1500UL);
+    int16_t h    = 20;
+    int16_t tilt = (p < 250U) ? static_cast<int16_t>((p * 7U) / 250U) : 7;
+
+    int16_t topX = cx - tilt;
+    int16_t topY = botY - h + (tilt / 2);
+
+    display_.setDrawColor(0);
+    display_.drawBox(topX - 10, topY - 2, 24 + tilt, h + 6);
+    display_.setDrawColor(1);
+
+    // Tilted glass walls
+    display_.drawLine(topX - 7, topY, cx - 6, botY);
+    display_.drawLine(topX + 7, topY, cx + 6, botY);
+    display_.drawLine(cx - 6, botY, cx + 6, botY);
+
+    // Draining water inside tilted glass
+    int16_t fillPct = static_cast<int16_t>(100 - ((static_cast<uint32_t>(p) * 95UL) / 1500UL));
+    int16_t fillH = (h * fillPct) / 100;
+    if (fillH >= 2) {
+        int16_t yStart = botY - fillH;
+        for (int16_t y = yStart; y < botY - 1; ++y) {
+            int16_t frac = static_cast<int16_t>(((botY - y) * 100) / h);
+            int16_t shift = (tilt * frac) / 100;
+            display_.drawHLine(cx - shift - 5, y, 11);
+        }
+    }
+
+    // Little pouring water droplets flying toward mouth
+    if (p < 1300U) {
+        uint8_t dPhase = static_cast<uint8_t>((elapsedMs / 95U) % 3U);
+        display_.drawDisc(topX - 9 - dPhase * 3, topY + 2 + dPhase * 2, 1);
+    }
+}
+
+void EyeRenderer::drawYawnMouth(const EyeParams& mouth, uint16_t elapsedMs) {
+    int16_t bx = toPx(mouth.centerX);
+    int16_t by = toPx(mouth.centerY);
+    uint16_t p = (elapsedMs > 1100U) ? 1100U : elapsedMs;
+    int16_t openAmt = (p < 550U)
+                          ? static_cast<int16_t>((p * 100U) / 550U)
+                          : static_cast<int16_t>(((1100U - p) * 100U) / 550U);
+    int16_t rx = 4 + (openAmt * 3) / 100;
+    int16_t ry = 2 + (openAmt * 6) / 100;
+    display_.setDrawColor(1);
+    display_.drawFilledEllipse(bx, by, rx, ry);
+    if (rx >= 4 && ry >= 4) {
+        display_.setDrawColor(0);
+        display_.drawFilledEllipse(bx, by, rx - 2, ry - 2);
+        display_.setDrawColor(1);
+    }
+}
+
+void EyeRenderer::drawBatteryBuddy(uint16_t elapsedMs, bool isFull) {
+    constexpr int16_t BX = 104;
+    constexpr int16_t BY = 22;
+    constexpr int16_t BW = 18;
+    constexpr int16_t BH = 30;
+    bool blinkOn = (((elapsedMs / 320U) & 0x01U) == 0U);
+
+    display_.setDrawColor(0);
+    display_.drawBox(BX - 2, BY - 6, BW + 4, BH + 8);
+    display_.setDrawColor(1);
+
+    // Battery body & top nub
+    display_.drawBox(BX + 5, BY - 3, 8, 3);
+    display_.drawRFrame(BX, BY, BW, BH, 2);
+
+    if (isFull) {
+        if (blinkOn) {
+            for (uint8_t i = 0; i < 4; ++i) {
+                display_.drawBox(BX + 3, BY + 4 + i * 6, BW - 6, 4);
+            }
+        } else {
+            for (uint8_t i = 0; i < 4; ++i) {
+                display_.drawFrame(BX + 3, BY + 4 + i * 6, BW - 6, 4);
+            }
+        }
+        // Sparkle pixels around full battery
+        uint8_t sp = static_cast<uint8_t>((elapsedMs / 220U) & 0x01U);
+        if (sp == 0) {
+            display_.drawPixel(BX - 4, BY + 6);
+            display_.drawPixel(BX + BW + 3, BY + 12);
+            display_.drawPixel(BX - 3, BY + 22);
+        } else {
+            display_.drawBox(BX - 4, BY + 10, 2, 2);
+            display_.drawBox(BX + BW + 2, BY + 4, 2, 2);
+        }
+    } else {
+        // Sad blinking single bar at bottom + pulsing "!" alert above battery
+        if (blinkOn) {
+            display_.drawBox(BX + 3, BY + BH - 7, BW - 6, 4);
+            display_.drawBox(BX + 8, BY - 13, 2, 6);
+            display_.drawBox(BX + 8, BY - 6, 2, 2);
         }
     }
 }

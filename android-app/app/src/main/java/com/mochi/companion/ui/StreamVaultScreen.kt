@@ -359,13 +359,13 @@ fun StreamVaultScreen(vm: MochiViewModel) {
             }
 
             item {
-                MochiSectionCard(title = "Vault Storage Folder (Reachable in Files App)") {
+                MochiSectionCard(title = "Vault Folder") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             text = if (vm.isCustomVaultLinked) {
-                                "Folder: ${vm.vaultFolderLabel} (saves .mxbm/.mclip + .png)"
+                                vm.vaultFolderLabel
                             } else {
-                                "Private App Storage — link a folder like Documents/QBitVault so your stickers survive reinstalls and show in Files."
+                                "Private app storage"
                             },
                             color = if (vm.isCustomVaultLinked) MochiCyan else MochiMuted,
                             fontSize = 12.sp

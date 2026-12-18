@@ -60,8 +60,10 @@ EmotionEngine::EmotionEngine()
       winkPhaseMs_(0),
       demoIntervalMs_(DEMO_CYCLE_MS),
       hungryMinutes_(2),
+      waterMinutes_(0),
       lastInteractionMs_(0),
       lastFedMs_(0),
+      lastWaterMs_(0),
       nextLivingBeatMs_(0),
       headTiltUntilMs_(0),
       headTiltDir_(0),
@@ -71,14 +73,24 @@ EmotionEngine::EmotionEngine()
       tapCount_(0),
       lastTapMs_(0),
       shakePendingDizzy_(false),
+      angryAfterDizzy_(false),
       shakeUntilMs_(0),
       feedStage_(0),
       feedStageUntilMs_(0),
+      specialAnim_(SpecialAnim::NONE),
+      specialStage_(0),
+      specialStartMs_(0),
+      specialUntilMs_(0),
+      waterNudgeMs_(0),
       macroActive_(false),
       macroId_(0),
       macroStep_(0),
       macroNextStepMs_(0),
       pomodoroActive_(false),
+      pomodoroIsBreak_(false),
+      pomodoroHalfNotified_(false),
+      pomodoroOneMinNotified_(false),
+      pomodoroTotalSec_(0),
       pomodoroEndMs_(0),
       bannerShownAtMs_(0),
       bannerUntilMs_(0),
@@ -98,6 +110,7 @@ void EmotionEngine::begin(uint32_t nowMs) {
     lastDemoSwitchMs_  = nowMs;
     lastInteractionMs_ = nowMs;
     lastFedMs_         = nowMs;
+    lastWaterMs_       = nowMs;
     nextBlinkMs_       = nowMs + 1800;
     nextSaccadeMs_     = nowMs + 1200;
     nextLivingBeatMs_  = nowMs + 5500;
@@ -126,7 +139,10 @@ void EmotionEngine::setEmotion(EmotionID id) {
     macroActive_       = false;
     reactionActive_    = false;
     shakePendingDizzy_ = false;
+    angryAfterDizzy_   = false;
     feedStage_         = 0;
+    specialAnim_       = SpecialAnim::NONE;
+    specialStage_      = 0;
 
     // Immediate snappy transitions for urgent states or if already blinking
     bool urgent = (id == EmotionID::SURPRISED || id == EmotionID::DIZZY ||
@@ -228,11 +244,19 @@ void EmotionEngine::triggerDirectionalTap(int8_t dirX, int8_t dirY) {
 
 void EmotionEngine::triggerShake() {
     notifyInteraction();
+    bool wasSleeping      = (emotion_ == EmotionID::SLEEPY ||
+                             (reactionActive_ && reactionReturnEmotion_ == EmotionID::SLEEPY));
     feedStage_            = 0;
+    specialAnim_          = SpecialAnim::NONE;
+    specialStage_         = 0;
     pendingEmotionSwitch_ = false;
     shakePendingDizzy_    = true;
+    angryAfterDizzy_      = wasSleeping;
     shakeUntilMs_         = lastUpdateMs_ + 1600UL;
     triggerReaction(EmotionID::SURPRISED, 4600);
+    if (wasSleeping) {
+        reactionReturnEmotion_ = EmotionID::IDLE;
+    }
 }
 
 void EmotionEngine::triggerFeed() {
@@ -241,11 +265,94 @@ void EmotionEngine::triggerFeed() {
     macroActive_          = false;
     reactionActive_       = false;
     shakePendingDizzy_    = false;
+    angryAfterDizzy_      = false;
+    specialAnim_          = SpecialAnim::NONE;
+    specialStage_         = 0;
     pendingEmotionSwitch_ = false;
     feedStage_            = 1;
     feedStageUntilMs_     = lastUpdateMs_ + 850UL;
     applyEmotionDirect(EmotionID::EATING);
     showBannerText("NOM...", 850);
+}
+
+void EmotionEngine::triggerWaterReminder() {
+    macroActive_          = false;
+    reactionActive_       = false;
+    shakePendingDizzy_    = false;
+    angryAfterDizzy_      = false;
+    feedStage_            = 0;
+    pendingEmotionSwitch_ = false;
+    specialAnim_          = SpecialAnim::WATER_REMIND;
+    specialStage_         = 1;
+    specialStartMs_       = lastUpdateMs_;
+    specialUntilMs_       = lastUpdateMs_ + 45000UL;
+    waterNudgeMs_         = lastUpdateMs_ + 15000UL;
+    applyEmotionDirect(EmotionID::IDLE);
+    extGazeX_             = toFixed(6);
+    extGazeY_             = toFixed(2);
+    extGazeUntilMs_       = lastUpdateMs_ + 5000UL;
+    showBannerText("DRINK H2O!", 4000, false);
+}
+
+void EmotionEngine::triggerDrink() {
+    notifyInteraction();
+    lastWaterMs_          = lastUpdateMs_;
+    macroActive_          = false;
+    reactionActive_       = false;
+    shakePendingDizzy_    = false;
+    angryAfterDizzy_      = false;
+    feedStage_            = 0;
+    pendingEmotionSwitch_ = false;
+    specialAnim_          = SpecialAnim::WATER_DRINK;
+    specialStage_         = 1;
+    specialStartMs_       = lastUpdateMs_;
+    specialUntilMs_       = lastUpdateMs_ + 1600UL;
+    applyEmotionDirect(EmotionID::HAPPY);
+    extGazeX_             = toFixed(5);
+    extGazeY_             = toFixed(2);
+    extGazeUntilMs_       = lastUpdateMs_ + 1600UL;
+    showBannerText("GULP!", 1450, false);
+}
+
+void EmotionEngine::triggerGentleWake() {
+    notifyInteraction();
+    macroActive_          = false;
+    reactionActive_       = false;
+    shakePendingDizzy_    = false;
+    angryAfterDizzy_      = false;
+    feedStage_            = 0;
+    pendingEmotionSwitch_ = false;
+    specialAnim_          = SpecialAnim::WAKE_YAWN;
+    specialStage_         = 1;
+    specialStartMs_       = lastUpdateMs_;
+    specialUntilMs_       = lastUpdateMs_ + 1150UL;
+    applyEmotionDirect(EmotionID::SLEEPY);
+    showBannerText("YAAWN~", 1100, false);
+}
+
+void EmotionEngine::triggerBatteryAnim(BatteryState state) {
+    if (state != BatteryState::LOW_BATTERY && state != BatteryState::FULL) return;
+    macroActive_          = false;
+    reactionActive_       = false;
+    shakePendingDizzy_    = false;
+    angryAfterDizzy_      = false;
+    feedStage_            = 0;
+    pendingEmotionSwitch_ = false;
+    specialStage_         = 1;
+    specialStartMs_       = lastUpdateMs_;
+    specialUntilMs_       = lastUpdateMs_ + 4600UL;
+    extGazeX_             = toFixed(11);
+    extGazeY_             = toFixed(2);
+    extGazeUntilMs_       = lastUpdateMs_ + 4600UL;
+    if (state == BatteryState::LOW_BATTERY) {
+        specialAnim_ = SpecialAnim::BATT_LOW;
+        applyEmotionDirect(EmotionID::CRYING);
+        showBannerText("LOW BATT!", 3800, false);
+    } else {
+        specialAnim_ = SpecialAnim::BATT_FULL;
+        applyEmotionDirect(EmotionID::HAPPY);
+        showBannerText("100% FULL!", 3800, false);
+    }
 }
 
 void EmotionEngine::notifyInteraction() {
@@ -321,6 +428,12 @@ void EmotionEngine::setHungryIntervalMin(uint16_t minutes) {
     lastFedMs_     = lastUpdateMs_;
 }
 
+void EmotionEngine::setWaterIntervalMin(uint16_t minutes) {
+    if (minutes > 240) minutes = 240;
+    waterMinutes_ = minutes;
+    lastWaterMs_  = lastUpdateMs_;
+}
+
 void EmotionEngine::playMacro(uint8_t macroId) {
     notifyInteraction();
     if (macroId > 3) macroId = 0;
@@ -339,19 +452,25 @@ void EmotionEngine::startPomodoro(uint16_t focusMinutes) {
     notifyInteraction();
     if (focusMinutes < 1)   focusMinutes = 1;
     if (focusMinutes > 180) focusMinutes = 180;
-    pomodoroActive_ = true;
-    pomodoroEndMs_  = lastUpdateMs_ + static_cast<uint32_t>(focusMinutes) * 60000UL;
+    pomodoroActive_         = true;
+    pomodoroIsBreak_        = false;
+    pomodoroHalfNotified_   = (focusMinutes < 10);
+    pomodoroOneMinNotified_ = (focusMinutes < 3);
+    pomodoroTotalSec_       = static_cast<uint32_t>(focusMinutes) * 60UL;
+    pomodoroEndMs_          = lastUpdateMs_ + pomodoroTotalSec_ * 1000UL;
+    specialAnim_            = SpecialAnim::NONE;
     setAutoDemo(false);
     setEmotion(EmotionID::IDLE);
 
     char msg[BANNER_BUF_SIZE];
     snprintf(msg, sizeof(msg), "FOCUS %u:00", static_cast<unsigned>(focusMinutes));
-    showBannerText(msg, 2500);
+    showBannerText(msg, 2400);
 }
 
 void EmotionEngine::stopPomodoro() {
     if (pomodoroActive_) {
-        pomodoroActive_ = false;
+        pomodoroActive_  = false;
+        pomodoroIsBreak_ = false;
         showBannerText("TIMER STOPPED", 1500);
     }
 }
@@ -361,6 +480,26 @@ uint32_t EmotionEngine::getPomodoroRemainingSec() const {
     int32_t remMs = static_cast<int32_t>(pomodoroEndMs_ - lastUpdateMs_);
     if (remMs <= 0) return 0;
     return static_cast<uint32_t>((remMs + 999) / 1000);
+}
+
+RenderExtras EmotionEngine::getRenderExtras() const {
+    RenderExtras ex{};
+    ex.specialAnim      = specialAnim_;
+    ex.specialElapsedMs = (specialAnim_ != SpecialAnim::NONE)
+                              ? static_cast<uint16_t>(lastUpdateMs_ - specialStartMs_)
+                              : 0;
+    ex.pomodoroActive   = pomodoroActive_;
+    ex.pomodoroIsBreak  = pomodoroIsBreak_;
+    ex.pomodoroRemSec   = getPomodoroRemainingSec();
+    if (pomodoroActive_ && pomodoroTotalSec_ > 0) {
+        uint32_t done = (ex.pomodoroRemSec < pomodoroTotalSec_)
+                            ? (pomodoroTotalSec_ - ex.pomodoroRemSec)
+                            : 0;
+        ex.pomodoroPct = static_cast<uint8_t>((done * 100UL) / pomodoroTotalSec_);
+    } else {
+        ex.pomodoroPct = 0;
+    }
+    return ex;
 }
 
 const char* EmotionEngine::getBannerText() const {
@@ -467,7 +606,15 @@ void EmotionEngine::advanceMacro(uint32_t nowMs) {
 
 void EmotionEngine::updateLivingBehavior(uint32_t nowMs) {
     if (!livingMode_ || autoDemo_ || reactionActive_ || macroActive_ ||
-        feedStage_ != 0 || pomodoroActive_ || shakePendingDizzy_) {
+        feedStage_ != 0 || specialAnim_ != SpecialAnim::NONE ||
+        pomodoroActive_ || shakePendingDizzy_) {
+        return;
+    }
+
+    // Hydration reminder (0 = Off)
+    if (waterMinutes_ > 0 && emotion_ == EmotionID::IDLE &&
+        (nowMs - lastWaterMs_ >= static_cast<uint32_t>(waterMinutes_) * 60000UL)) {
+        triggerWaterReminder();
         return;
     }
 
@@ -546,18 +693,95 @@ void EmotionEngine::update(uint32_t nowMs) {
         }
     }
 
-    // Pomodoro completion alert
-    if (pomodoroActive_ && static_cast<int32_t>(nowMs - pomodoroEndMs_) >= 0) {
-        pomodoroActive_ = false;
-        setEmotion(EmotionID::HAPPY);
-        triggerBlink();
-        showBannerText("BREAK TIME!", 4000);
+    // Special procedural animation state machine (water glass, yawn wake, battery buddy)
+    if (specialAnim_ != SpecialAnim::NONE) {
+        if (specialAnim_ == SpecialAnim::WATER_REMIND) {
+            if (static_cast<int32_t>(nowMs - specialUntilMs_) >= 0) {
+                specialAnim_ = SpecialAnim::NONE;
+                lastWaterMs_ = nowMs;
+                setEmotion(EmotionID::IDLE);
+            } else if (static_cast<int32_t>(nowMs - waterNudgeMs_) >= 0) {
+                waterNudgeMs_   = nowMs + 15000UL;
+                extGazeX_       = toFixed(7);
+                extGazeY_       = toFixed(2);
+                extGazeUntilMs_ = nowMs + 4000UL;
+                showBannerText("SIP WATER!", 3500, false);
+            }
+        } else if (specialAnim_ == SpecialAnim::WATER_DRINK) {
+            if (static_cast<int32_t>(nowMs - specialUntilMs_) >= 0) {
+                if (specialStage_ == 1) {
+                    specialStage_   = 2;
+                    specialUntilMs_ = nowMs + 2100UL;
+                    applyEmotionDirect(EmotionID::LOVE);
+                    showBannerText("AHH! <3", 1900, false);
+                } else {
+                    specialAnim_  = SpecialAnim::NONE;
+                    specialStage_ = 0;
+                    setEmotion(EmotionID::IDLE);
+                }
+            }
+        } else if (specialAnim_ == SpecialAnim::WAKE_YAWN) {
+            if (static_cast<int32_t>(nowMs - specialUntilMs_) >= 0) {
+                if (specialStage_ == 1) {
+                    specialStage_   = 2;
+                    specialUntilMs_ = nowMs + 1400UL;
+                    applyEmotionDirect(EmotionID::HAPPY);
+                    triggerBlink();
+                    doubleBlinkPending_ = true;
+                    showBannerText("MORNING!", 1300, false);
+                } else {
+                    specialAnim_  = SpecialAnim::NONE;
+                    specialStage_ = 0;
+                    setEmotion(EmotionID::IDLE);
+                }
+            }
+        } else if (specialAnim_ == SpecialAnim::BATT_LOW ||
+                   specialAnim_ == SpecialAnim::BATT_FULL) {
+            if (static_cast<int32_t>(nowMs - specialUntilMs_) >= 0) {
+                specialAnim_  = SpecialAnim::NONE;
+                specialStage_ = 0;
+                setEmotion(EmotionID::IDLE);
+            }
+        }
+    }
+
+    // Pomodoro live reminders + automatic 5-min Break transition
+    if (pomodoroActive_) {
+        uint32_t remSec = getPomodoroRemainingSec();
+        if (remSec == 0) {
+            if (!pomodoroIsBreak_) {
+                pomodoroIsBreak_        = true;
+                pomodoroTotalSec_       = 300UL;
+                pomodoroEndMs_          = nowMs + 300000UL;
+                pomodoroHalfNotified_   = true;
+                pomodoroOneMinNotified_ = false;
+                triggerReaction(EmotionID::HAPPY, 3600);
+                triggerBlink();
+                showBannerText("BREAK 5:00!", 3600);
+            } else {
+                pomodoroActive_  = false;
+                pomodoroIsBreak_ = false;
+                triggerReaction(EmotionID::WINK, 3000);
+                showBannerText("READY!", 3000);
+            }
+        } else if (!pomodoroIsBreak_) {
+            if (!pomodoroHalfNotified_ && pomodoroTotalSec_ >= 600UL &&
+                remSec <= pomodoroTotalSec_ / 2UL) {
+                pomodoroHalfNotified_ = true;
+                triggerReaction(EmotionID::HAPPY, 1800);
+                showBannerText("HALFWAY!", 2200);
+            } else if (!pomodoroOneMinNotified_ && pomodoroTotalSec_ >= 180UL &&
+                       remSec <= 60UL) {
+                pomodoroOneMinNotified_ = true;
+                showBannerText("1 MIN LEFT!", 2200);
+            }
+        }
     }
 
     // Non-blocking emote macro playback
     advanceMacro(nowMs);
 
-    // Handle active IMU shake burst before transitioning into DIZZY
+    // Handle active IMU shake burst before transitioning into DIZZY (and ANGRY if woken from sleep!)
     if (shakePendingDizzy_) {
         if (static_cast<int32_t>(nowMs - shakeUntilMs_) < 0) {
             int16_t sx = toFixed(static_cast<int16_t>(random(-10, 11)));
@@ -571,7 +795,10 @@ void EmotionEngine::update(uint32_t nowMs) {
         } else {
             shakePendingDizzy_ = false;
             if (macroActive_) {
+                angryAfterDizzy_ = false;
                 applyEmotionDirect(EmotionID::DIZZY);
+            } else if (angryAfterDizzy_) {
+                triggerReaction(EmotionID::DIZZY, 2300);
             } else {
                 triggerReaction(EmotionID::DIZZY, 3000);
             }
@@ -580,13 +807,22 @@ void EmotionEngine::update(uint32_t nowMs) {
 
     // Expire temporary IMU/event reaction back to resting emotion with a blink
     if (reactionActive_ && static_cast<int32_t>(nowMs - reactionUntilMs_) >= 0) {
-        reactionActive_ = false;
-        applyEmotionDirect(reactionReturnEmotion_);
-        triggerBlink();
+        if (angryAfterDizzy_ && emotion_ == EmotionID::DIZZY) {
+            angryAfterDizzy_ = false;
+            applyEmotionDirect(EmotionID::ANGRY);
+            reactionUntilMs_ = nowMs + 2800UL;
+            showBannerText("HEY! >:(", 2200, false);
+        } else {
+            reactionActive_  = false;
+            angryAfterDizzy_ = false;
+            applyEmotionDirect(reactionReturnEmotion_);
+            triggerBlink();
+        }
     }
 
     // Auto-demo cycling (or Living autonomous personality)
     if (autoDemo_ && !reactionActive_ && !macroActive_ && feedStage_ == 0 &&
+        specialAnim_ == SpecialAnim::NONE &&
         (nowMs - lastDemoSwitchMs_ >= demoIntervalMs_)) {
         lastDemoSwitchMs_ = nowMs;
         nextEmotion();
@@ -894,6 +1130,19 @@ void EmotionEngine::composeRenderEyes(uint32_t nowMs) {
         renderEyes_.left.centerX  += tremble;
         renderEyes_.right.centerX += tremble;
         bobY = ((animPhaseMs_ >> 7) & 0x01) ? toFixed(1) : 0;
+    }
+
+    if (specialAnim_ == SpecialAnim::BATT_FULL) {
+        // Excited rhythmic jump beside full battery icon
+        uint16_t p  = (animPhaseMs_ >> 2) & 0x3F;
+        int16_t tri = (p < 32) ? static_cast<int16_t>(p) : static_cast<int16_t>(63 - p);
+        bobY -= static_cast<int16_t>((tri * 5) / 2);
+    }
+
+    if (pomodoroActive_) {
+        // Shift face slightly down to give clean breathing room under top timer HUD
+        bobY += toFixed(3);
+        renderMouth_.centerY += toFixed(2);
     }
 
     renderEyes_.left.centerY  += bobY;

@@ -345,7 +345,7 @@ fun ImageStudioScreen(vm: MochiViewModel) {
                             }
                         }
 
-                        Text("1-Bit Binarization Algorithm", color = MochiMuted, fontSize = 11.sp)
+                        Text("Dither / Edge Mode", color = MochiMuted, fontSize = 11.sp)
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -358,7 +358,9 @@ fun ImageStudioScreen(vm: MochiViewModel) {
                                 )
                             }
                         }
-                        Text(params.algo.hint, color = MochiCyan, fontSize = 12.sp)
+                        if (vm.statsForNerds) {
+                            Text(params.algo.hint, color = MochiCyan, fontSize = 11.sp)
+                        }
                     }
                 }
             }

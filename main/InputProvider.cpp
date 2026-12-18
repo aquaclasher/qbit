@@ -480,12 +480,13 @@ void InputProvider::pollTouch(EmotionEngine& engine,
             engine.setAutoDemo(false);
             engine.nextEmotion();
         } else {
-            // Single-tap: contextual feed/wake or configured touchMode_
+            // Single-tap: contextual feed/hydrate/wake or configured touchMode_
             if (engine.isHungry()) {
                 engine.triggerFeed();
+            } else if (engine.isThirsty()) {
+                engine.triggerDrink();
             } else if (engine.getEmotion() == EmotionID::SLEEPY) {
-                engine.setEmotion(EmotionID::IDLE);
-                engine.triggerReaction(EmotionID::SURPRISED, 900);
+                engine.triggerGentleWake();
             } else if (touchMode_ == TouchActionMode::CYCLE) {
                 engine.setAutoDemo(false);
                 engine.nextEmotion();

@@ -174,6 +174,7 @@ void WebPortal::begin() {
     uint8_t imuMd      = prefs_.getUChar("imuMode", 0);
     uint16_t demoMs    = prefs_.getUShort("demoMs", DEMO_CYCLE_MS);
     uint16_t hungryMin = prefs_.getUShort("hungryMin", 2);
+    uint16_t waterMin  = prefs_.getUShort("waterMin", 0);
     float bx           = prefs_.getFloat("mpuBx", 0.0f);
     float by         = prefs_.getFloat("mpuBy", 0.0f);
     float bz         = prefs_.getFloat("mpuBz", 0.0f);
@@ -198,6 +199,7 @@ void WebPortal::begin() {
     renderer_.setFlip(flip_);
     engine_.setDemoIntervalMs(demoMs);
     engine_.setHungryIntervalMin(hungryMin);
+    engine_.setWaterIntervalMin(waterMin);
 
     migrateLegacyWifi();
     initCloudConfig();
@@ -414,6 +416,7 @@ void WebPortal::stopWifiStack() {
         mqttClient_.publish(topicOnline_, "0", true);
         mqttClient_.disconnect();
     }
+    tlsClient_.stop();
     clockWeather_.exit();
     streamUdp_.stop();
     server_.stop();
@@ -607,6 +610,7 @@ void WebPortal::setupArduinoOta() {
         if (mqttClient_.connected()) {
             mqttClient_.disconnect();
         }
+        tlsClient_.stop();
         renderer_.renderOtaProgress(0, "IDE OTA");
     });
 
@@ -683,14 +687,14 @@ void WebPortal::buildStatusJson(char* out, size_t outSize) {
     snprintf(
         out,
         outSize,
-        "{\"emotion\":%u,\"autoDemo\":%s,\"living\":%s,\"demoMs\":%u,\"hungryMin\":%u,\"contrast\":%u,\"flip\":%s,"
+        "{\"emotion\":%u,\"autoDemo\":%s,\"living\":%s,\"demoMs\":%u,\"hungryMin\":%u,\"waterMin\":%u,\"contrast\":%u,\"flip\":%s,"
         "\"wifiLowPwr\":%s,\"wifiOn\":%s,\"touchMode\":%u,\"imuMode\":%u,\"deskActive\":%s,"
         "\"clockActive\":%s,\"botName\":\"%s\",\"userName\":\"%s\","
         "\"modeId\":%u,\"bestJump\":%u,\"bestReflex\":%u,\"bestFlappy\":%u,"
         "\"bestStack\":%u,\"bestBreakout\":%u,\"bestSpace\":%u,"
         "\"battPresent\":%s,\"battMv\":%u,\"battPct\":%u,\"battState\":\"%s\","
         "\"udpPort\":%u,\"udpRx\":%lu,\"udpLost\":%lu,\"udpBuf\":%u,\"udpBufCap\":%u,"
-        "\"pomodoroActive\":%s,\"pomodoroSec\":%lu,\"imu\":%s,\"mode\":\"%s\","
+        "\"pomodoroActive\":%s,\"pomodoroBreak\":%s,\"pomodoroSec\":%lu,\"imu\":%s,\"mode\":\"%s\","
         "\"ip\":\"%s\",\"rssi\":%d,\"cpuMhz\":%u,\"heap\":%lu,\"uptime\":%lu,\"fw\":\"%s\","
         "\"cloudEn\":%s,\"cloudOk\":%s,\"deviceId\":\"%s\"}",
         static_cast<unsigned>(engine_.getEmotion()),
@@ -698,6 +702,7 @@ void WebPortal::buildStatusJson(char* out, size_t outSize) {
         engine_.isLivingMode() ? "true" : "false",
         static_cast<unsigned>(engine_.getDemoIntervalMs()),
         static_cast<unsigned>(engine_.getHungryIntervalMin()),
+        static_cast<unsigned>(engine_.getWaterIntervalMin()),
         static_cast<unsigned>(contrast_),
         flip_ ? "true" : "false",
         wifiLowPwr_ ? "true" : "false",
@@ -725,6 +730,7 @@ void WebPortal::buildStatusJson(char* out, size_t outSize) {
         static_cast<unsigned>(games_.getStreamBufCount()),
         static_cast<unsigned>(games_.getStreamBufCap()),
         engine_.isPomodoroActive() ? "true" : "false",
+        engine_.isPomodoroBreak() ? "true" : "false",
         static_cast<unsigned long>(engine_.getPomodoroRemainingSec()),
         inputs_.isMpuPresent() ? "true" : "false",
         isApMode_ ? "AP" : "STA",
@@ -819,6 +825,26 @@ void WebPortal::executeCommand(const char* cmd,
             clockWeather_.exit();
             games_.exitToFace();
             engine_.triggerFeed();
+        } else if (strcmp(buf, "water") == 0) {
+            clockWeather_.exit();
+            games_.exitToFace();
+            engine_.triggerWaterReminder();
+        } else if (strcmp(buf, "drink") == 0) {
+            clockWeather_.exit();
+            games_.exitToFace();
+            engine_.triggerDrink();
+        } else if (strcmp(buf, "wake") == 0) {
+            clockWeather_.exit();
+            games_.exitToFace();
+            engine_.triggerGentleWake();
+        } else if (strcmp(buf, "battlow") == 0) {
+            clockWeather_.exit();
+            games_.exitToFace();
+            engine_.triggerBatteryAnim(BatteryState::LOW_BATTERY);
+        } else if (strcmp(buf, "battfull") == 0) {
+            clockWeather_.exit();
+            games_.exitToFace();
+            engine_.triggerBatteryAnim(BatteryState::FULL);
         } else if (strcmp(buf, "next") == 0) {
             clockWeather_.exit();
             games_.exitToFace();
@@ -1025,6 +1051,13 @@ void WebPortal::executeCommand(const char* cmd,
             engine_.setHungryIntervalMin(static_cast<uint16_t>(hm));
             prefs_.putUShort("hungryMin", static_cast<uint16_t>(hm));
         }
+        if (args.get("waterMin", buf, sizeof(buf))) {
+            int wm = atoi(buf);
+            if (wm < 0) wm = 0;
+            if (wm > 240) wm = 240;
+            engine_.setWaterIntervalMin(static_cast<uint16_t>(wm));
+            prefs_.putUShort("waterMin", static_cast<uint16_t>(wm));
+        }
         if (args.get("wifiLowPwr", buf, sizeof(buf))) {
             wifiLowPwr_ = (atoi(buf) != 0);
             WiFi.setTxPower(wifiLowPwr_ ? WIFI_POWER_8_5dBm : WIFI_POWER_19_5dBm);
@@ -1141,13 +1174,14 @@ void WebPortal::updateCloud(uint32_t nowMs) {
             mqttClient_.publish(topicOnline_, "0", true);
             mqttClient_.disconnect();
         }
+        tlsClient_.stop();
         return;
     }
 
     if (mqttClient_.connected()) {
         mqttClient_.loop();
         if ((cloudStatusDirty_ && (nowMs - lastCloudStatusMs_ >= 250UL)) ||
-            (nowMs - lastCloudStatusMs_ >= 15000UL)) {
+            (nowMs - lastCloudStatusMs_ >= 30000UL)) {
             publishCloudStatus(nowMs);
         }
         return;
@@ -1268,6 +1302,7 @@ void WebPortal::handleCloudSave() {
         mqttClient_.publish(topicOnline_, "0", true);
         mqttClient_.disconnect();
     }
+    tlsClient_.stop();
     nextCloudRetryMs_  = millis() + 400UL;
     cloudRetryDelayMs_ = 5000UL;
     server_.send(200, "text/plain", "ok");
@@ -1383,6 +1418,7 @@ void WebPortal::handleOtaUpload() {
         if (mqttClient_.connected()) {
             mqttClient_.disconnect();
         }
+        tlsClient_.stop();
         Serial.printf("Web OTA Start: %s (content-len: %u)\n",
                       upload.filename.c_str(),
                       static_cast<unsigned>(otaTotalSize_));

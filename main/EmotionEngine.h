@@ -18,6 +18,10 @@ public:
     void triggerDirectionalTap(int8_t dirX, int8_t dirY);
     void triggerShake();
     void triggerFeed();
+    void triggerWaterReminder();
+    void triggerDrink();
+    void triggerGentleWake();
+    void triggerBatteryAnim(BatteryState state);
     void notifyInteraction();
     void setGaze(float x, float y);
     void clearGaze();
@@ -27,6 +31,7 @@ public:
     void setLivingMode(bool enabled);
     void setDemoIntervalMs(uint16_t ms);
     void setHungryIntervalMin(uint16_t minutes);
+    void setWaterIntervalMin(uint16_t minutes);
     void playMacro(uint8_t macroId);
     void startPomodoro(uint16_t focusMinutes);
     void stopPomodoro();
@@ -34,10 +39,13 @@ public:
     bool isAutoDemo() const { return autoDemo_; }
     bool isLivingMode() const { return livingMode_; }
     bool isHungry() const { return emotion_ == EmotionID::HUNGRY; }
+    bool isThirsty() const { return specialAnim_ == SpecialAnim::WATER_REMIND; }
     bool isWinkClosed() const;
     uint16_t getDemoIntervalMs() const { return demoIntervalMs_; }
     bool isPomodoroActive() const { return pomodoroActive_; }
+    bool isPomodoroBreak() const { return pomodoroIsBreak_; }
     uint32_t getPomodoroRemainingSec() const;
+    RenderExtras getRenderExtras() const;
     EmotionID getEmotion() const { return emotion_; }
     const EyePair& getRenderEyes() const { return renderEyes_; }
     const EyeParams& getRenderMouth() const { return renderMouth_; }
@@ -47,6 +55,7 @@ public:
     uint16_t getBannerRemainingMs() const;
     bool isBannerOnRight() const { return bannerDockRight_; }
     uint16_t getHungryIntervalMin() const { return hungryMinutes_; }
+    uint16_t getWaterIntervalMin() const { return waterMinutes_; }
 
 private:
     EyePair    currentEyes_;
@@ -87,8 +96,10 @@ private:
     uint16_t winkPhaseMs_;
     uint16_t demoIntervalMs_;
     uint16_t hungryMinutes_;
+    uint16_t waterMinutes_;
     uint32_t lastInteractionMs_;
     uint32_t lastFedMs_;
+    uint32_t lastWaterMs_;
     uint32_t nextLivingBeatMs_;
     uint32_t headTiltUntilMs_;
     int8_t   headTiltDir_;
@@ -102,11 +113,19 @@ private:
     uint8_t   tapCount_;
     uint32_t  lastTapMs_;
     bool      shakePendingDizzy_;
+    bool      angryAfterDizzy_;
     uint32_t  shakeUntilMs_;
 
     // Hungry -> Eating -> Love feeding sequence
-    uint8_t   feedStage_;       // 0=none, 1=EATING, 2=LOVE
+    uint8_t   feedStage_;       // 0=none, 1..4
     uint32_t  feedStageUntilMs_;
+
+    // Special procedural overlays (hydration, yawn wake, battery buddy)
+    SpecialAnim specialAnim_;
+    uint8_t     specialStage_;
+    uint32_t    specialStartMs_;
+    uint32_t    specialUntilMs_;
+    uint32_t    waterNudgeMs_;
 
     // Non-blocking emote macro sequencer
     bool      macroActive_;
@@ -116,6 +135,10 @@ private:
 
     // Pomodoro desk-buddy timer
     bool      pomodoroActive_;
+    bool      pomodoroIsBreak_;
+    bool      pomodoroHalfNotified_;
+    bool      pomodoroOneMinNotified_;
+    uint32_t  pomodoroTotalSec_;
     uint32_t  pomodoroEndMs_;
 
     // Static banner buffer (zero heap)

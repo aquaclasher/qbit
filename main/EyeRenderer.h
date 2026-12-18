@@ -15,7 +15,8 @@ public:
                 bool winkClosed = false,
                 uint16_t bannerElapsedMs = 1000,
                 uint16_t bannerRemainingMs = 1000,
-                bool bannerOnRight = false);
+                bool bannerOnRight = false,
+                const RenderExtras* extras = nullptr);
 
     void setContrast(uint8_t value);
     void setFlip(bool flipped);
@@ -44,6 +45,10 @@ private:
     void drawMiniHeart(int16_t cx, int16_t cy);
     void drawCookie(int16_t cx, int16_t cy, int16_t r);
     void drawTinyZ(int16_t x, int16_t y, uint8_t size);
+    void drawPomodoroHud(const RenderExtras& ex);
+    void drawWaterGlass(uint16_t elapsedMs, bool drinking);
+    void drawYawnMouth(const EyeParams& mouth, uint16_t elapsedMs);
+    void drawBatteryBuddy(uint16_t elapsedMs, bool isFull);
     void drawBanner(const char* bannerText,
                     uint16_t elapsedMs,
                     uint16_t remainingMs,

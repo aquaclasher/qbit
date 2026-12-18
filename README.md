@@ -10,12 +10,13 @@ A custom-remixed **QBit** desktop & keychain companion bot built around an **ESP
 
 ## Features at a Glance
 
-- **Organic Procedural Eye Engine:** Smooth spring-interpolated animations with natural blinking, saccadic look-around darts, tilt gaze, shake-to-dizzy, upside-down sleepy detection, and 12 expressions (`Idle`, `Happy`, `Angry`, `Sus`, `Love`, `Surprised`, `Dizzy`, `Sleepy`, `Crying`, `Wink`, `Shy`, `Hungry/Eating`).
-- **Animated Comic Speech Bubbles:** Inflate/deflate comic panels beside the centered mouth, including multi-beat feeding sequences (`NOM...` → `CRUNCH!` → `NOM NOM!` → `YUM! <3`).
+- **Organic Procedural Eye Engine:** Smooth spring-interpolated animations with natural blinking, saccadic look-around darts, tilt gaze, shake-to-dizzy, upside-down sleepy detection, gentle yawn wake-up vs angry shake wake-up, and 12 expressions (`Idle`, `Happy`, `Angry`, `Sus`, `Love`, `Surprised`, `Dizzy`, `Sleepy`, `Crying`, `Wink`, `Shy`, `Hungry/Eating`).
+- **Animated Comic Speech Bubbles & Companions:** Inflate/deflate comic panels beside the centered mouth, multi-beat feeding (`NOM...` → `CRUNCH!` → `NOM NOM!` → `YUM! <3`), expanding water glass hydration reminders (`DRINK H2O!` → `GULP!` → `AHH! <3`), and low/full battery buddy animations.
 - **6 On-Device Mini-Games:** *Mochi Jump*, *Reaction Reflex*, *Flappy Mochi*, *Tower Stacker*, *Tilt Breakout*, and *Space Shooter*.
-- **Desk Utilities & Power Smarts:** Built-in NTP Clock & Weather screen, Pomodoro focus timer, optional TP4056 + GPIO 0 battery telemetry, and automatic STA Wi-Fi modem-sleep when idle.
+- **Desk Utilities & Power Smarts:** Built-in NTP Clock & Weather screen, live on-OLED **Pomodoro focus/break HUD** with progress bar, optional TP4056 + GPIO 0 battery telemetry, and automatic STA Wi-Fi modem-sleep when idle.
 - **Native Android Companion App (`android-app/`):**
-  - Auto-discovery via `mochi.local` (mDNS) or SoftAP (`MochiBot-Setup` / `192.168.4.1`) with full offline mode, **5 saved Wi-Fi networks**, and **Any-Network Cloud Access** via free **HiveMQ Cloud MQTT-TLS (port 8883)** with automatic LAN ↔ Cloud failover.
+  - Auto-discovery via `mochi.local` (mDNS) or SoftAP (`MochiBot-Setup` / `192.168.4.1`) with full offline mode, **5 saved Wi-Fi networks**, and **Any-Network Cloud Access** via any standard **MQTT-TLS broker (port 8883, e.g. self-hosted Mosquitto or EMQX Cloud Serverless)** with automatic LAN ↔ Cloud failover.
+  - Pure-Canvas launch splash animation, collapsible **System** cards, live **Latency (ms)** meter, and **Stats for Nerds** telemetry toggle.
   - **OLED Image Studio:** 7 1-bit dithering/edge engines (*Atkinson*, *Serpentine Floyd-Steinberg*, *Bayer 4×4 & 8×8*, *Adaptive Manga*, *Sobel Neon Outline*, *Otsu Logo*), unsharp mask sharpening, local contrast enhancement, sticky pinch/drag framing, lockable pixel brush/eraser with undo/redo, and **Offline Vault** (with custom SAF folder & PNG export).
   - **Live Video / GIF Streamer:** One-time decode with real-time pinch/zoom/pan framing and 24-frame buffered UDP streaming (`port 4210`), plus low-latency **Phone IMU Tilt** & **Bluetooth/Xbox Gamepad** control.
   - **Built-In Updates:** 1-tap App self-update and wireless ESP32-C3 firmware OTA from [GitHub Releases](https://github.com/aquaclasher/qbit/releases/latest).

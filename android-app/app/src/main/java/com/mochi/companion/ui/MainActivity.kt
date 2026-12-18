@@ -172,6 +172,7 @@ private enum class AppTab(val label: String, val icon: ImageVector) {
 fun MochiCompanionApp(vm: MochiViewModel) {
     var currentTab by rememberSaveable { mutableIntStateOf(0) }
     var showConnectDialog by remember { mutableStateOf(false) }
+    var splashDone by rememberSaveable { mutableStateOf(!vm.showSplash) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(vm.toastMessage) {
@@ -192,39 +193,45 @@ fun MochiCompanionApp(vm: MochiViewModel) {
         )
     }
 
-    Scaffold(
-        containerColor = MochiBg,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            MochiTopBar(vm = vm, onOpenConnect = {
-                vm.startLanDiscovery()
-                showConnectDialog = true
-            })
-        },
-        bottomBar = {
-            NavigationBar(containerColor = MochiSurface) {
-                AppTab.entries.forEachIndexed { idx, tab ->
-                    NavigationBarItem(
-                        selected = currentTab == idx,
-                        onClick = { currentTab = idx },
-                        icon = { Icon(tab.icon, contentDescription = tab.label) },
-                        label = { Text(tab.label, fontSize = 11.sp, maxLines = 1) }
-                    )
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            containerColor = MochiBg,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            topBar = {
+                MochiTopBar(vm = vm, onOpenConnect = {
+                    vm.startLanDiscovery()
+                    showConnectDialog = true
+                })
+            },
+            bottomBar = {
+                NavigationBar(containerColor = MochiSurface) {
+                    AppTab.entries.forEachIndexed { idx, tab ->
+                        NavigationBarItem(
+                            selected = currentTab == idx,
+                            onClick = { currentTab = idx },
+                            icon = { Icon(tab.icon, contentDescription = tab.label) },
+                            label = { Text(tab.label, fontSize = 11.sp, maxLines = 1) }
+                        )
+                    }
+                }
+            }
+        ) { padding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+            ) {
+                when (AppTab.entries[currentTab]) {
+                    AppTab.CONTROL -> ControlScreen(vm)
+                    AppTab.STUDIO -> ImageStudioScreen(vm)
+                    AppTab.STREAM -> StreamVaultScreen(vm)
+                    AppTab.SYSTEM -> SystemScreen(vm)
                 }
             }
         }
-    ) { padding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-        ) {
-            when (AppTab.entries[currentTab]) {
-                AppTab.CONTROL -> ControlScreen(vm)
-                AppTab.STUDIO -> ImageStudioScreen(vm)
-                AppTab.STREAM -> StreamVaultScreen(vm)
-                AppTab.SYSTEM -> SystemScreen(vm)
-            }
+
+        if (!splashDone) {
+            QBitSplashOverlay(onFinished = { splashDone = true })
         }
     }
 }

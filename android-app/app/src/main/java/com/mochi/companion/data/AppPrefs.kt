@@ -31,6 +31,18 @@ class AppPrefs(context: Context) {
             prefs.edit().putBoolean("auto_check_updates", value).apply()
         }
 
+    var statsForNerds: Boolean
+        get() = prefs.getBoolean("stats_for_nerds", false)
+        set(value) {
+            prefs.edit().putBoolean("stats_for_nerds", value).apply()
+        }
+
+    var showSplash: Boolean
+        get() = prefs.getBoolean("show_splash", true)
+        set(value) {
+            prefs.edit().putBoolean("show_splash", value).apply()
+        }
+
     var oledTint: OledTint
         get() {
             val ord = prefs.getInt("oled_tint", OledTint.CYAN.ordinal)

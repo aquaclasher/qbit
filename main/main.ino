@@ -33,6 +33,10 @@ static WebPortal      portal(engine, renderer, inputs, games, clockWeather, batt
 #endif
 
 static uint32_t lastFrameMs = 0;
+#ifdef TARGET_ESP32_C3
+static BatteryState lastBattState = BatteryState::NOT_PRESENT;
+static uint32_t     lastLowBattAlertMs = 0;
+#endif
 
 static void handleOpenMenu(uint32_t nowMs) {
     menu.open(nowMs);
@@ -270,6 +274,18 @@ void loop() {
     inputs.update(engine, games, menu.isOpen(), clockOn, TOUCH_CB, now);
 #ifdef TARGET_ESP32_C3
     battery.update(now);
+    BatteryState bState = battery.getState();
+    if (games.getMode() == AppMode::FACE && !menu.isOpen() && !clockOn) {
+        if (bState == BatteryState::LOW_BATTERY &&
+            (lastBattState != BatteryState::LOW_BATTERY ||
+             static_cast<uint32_t>(now - lastLowBattAlertMs) >= 60000UL)) {
+            lastLowBattAlertMs = now;
+            engine.triggerBatteryAnim(BatteryState::LOW_BATTERY);
+        } else if (bState == BatteryState::FULL && lastBattState != BatteryState::FULL) {
+            engine.triggerBatteryAnim(BatteryState::FULL);
+        }
+    }
+    lastBattState = bState;
     portal.update(now);
 #endif
 
@@ -307,6 +323,7 @@ void loop() {
 #endif
         } else if (games.getMode() == AppMode::FACE) {
             engine.update(now);
+            RenderExtras extras = engine.getRenderExtras();
             renderer.render(engine.getRenderEyes(),
                             engine.getRenderMouth(),
                             engine.getEmotion(),
@@ -315,7 +332,8 @@ void loop() {
                             engine.isWinkClosed(),
                             engine.getBannerElapsedMs(),
                             engine.getBannerRemainingMs(),
-                            engine.isBannerOnRight());
+                            engine.isBannerOnRight(),
+                            &extras);
         } else {
             games.updateAndRender(renderer.getDisplay(), now);
         }

@@ -76,6 +76,24 @@ enum class BatteryState : uint8_t {
     LOW_BATTERY = 4
 };
 
+enum class SpecialAnim : uint8_t {
+    NONE = 0,
+    WATER_REMIND,
+    WATER_DRINK,
+    WAKE_YAWN,
+    BATT_LOW,
+    BATT_FULL
+};
+
+struct RenderExtras {
+    SpecialAnim specialAnim;
+    uint16_t    specialElapsedMs;
+    bool        pomodoroActive;
+    bool        pomodoroIsBreak;
+    uint32_t    pomodoroRemSec;
+    uint8_t     pomodoroPct;
+};
+
 // ============================================================================
 // Procedural Dual-Eye Rig Parameters & Spring Velocities
 // Spatial fields use Q4 fixed-point (px * 16).

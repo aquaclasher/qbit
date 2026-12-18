@@ -43,6 +43,10 @@ class MochiClient {
     private var cachedHttpIp: String? = null
     private var cachedHttpResolvedMs: Long = 0L
 
+    @Volatile
+    var lastLanRttMs: Int = -1
+        private set
+
     private fun normalizeBaseUrl(host: String): String {
         val h = host.trim().removePrefix("http://").removePrefix("https://").trimEnd('/')
         return "http://$h"
@@ -80,9 +84,11 @@ class MochiClient {
                     .header("Connection", "close")
                     .get()
                     .build()
+                val t0 = System.nanoTime()
                 http.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
                     val body = resp.body?.string() ?: throw IOException("Empty body")
+                    lastLanRttMs = ((System.nanoTime() - t0) / 1_000_000L).toInt().coerceIn(1, 9999)
                     parseMochiStatusJson(body)
                 }
             }.onFailure {

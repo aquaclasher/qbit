@@ -72,6 +72,12 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
         if (prefs.cloudConfig.enabled) "Ready" else "Disabled"
     )
         private set
+    var latencyMs by mutableIntStateOf(-1)
+        private set
+    var statsForNerds by mutableStateOf(prefs.statsForNerds)
+        private set
+    var showSplash by mutableStateOf(prefs.showSplash)
+        private set
     var status by mutableStateOf(MochiStatus())
         private set
     var discoveredDevices by mutableStateOf<List<DiscoveredDevice>>(emptyList())
@@ -204,12 +210,18 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
     private var cloudPulledFromLan = false
     private var isAppForeground = true
     private var lastGazeSentMs = 0L
+    private var pendingCloudPingMs = 0L
+    private var lastCloudPingSentMs = 0L
 
     private val cloudClient = MochiCloudClient(
         onBrokerStateChanged = { brokerOk, detail ->
+            val wasOk = cloudBrokerConnected
             cloudBrokerConnected = brokerOk
             cloudStateLabel = if (brokerOk && cloudBotOnline) "Online via Cloud" else detail
             updateTransportSelection()
+            if (brokerOk && !wasOk) {
+                measureCloudLatency()
+            }
         },
         onBotOnlineChanged = { botOnline ->
             cloudBotOnline = botOnline
@@ -223,6 +235,11 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
         onStatusJson = { json ->
             runCatching { parseMochiStatusJson(json) }.onSuccess { st ->
                 status = st
+                if (pendingCloudPingMs > 0L) {
+                    val rtt = (System.currentTimeMillis() - pendingCloudPingMs).toInt()
+                    if (rtt in 1..15000) latencyMs = rtt
+                    pendingCloudPingMs = 0L
+                }
                 updateTransportSelection()
             }
         }
@@ -234,6 +251,28 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
         startPreviewTicker()
         if (autoCheckUpdates && githubRepo.isNotBlank()) {
             checkForUpdates(silent = true)
+        }
+    }
+
+    fun toggleStatsForNerds(enabled: Boolean) {
+        statsForNerds = enabled
+        prefs.statsForNerds = enabled
+    }
+
+    fun toggleShowSplash(enabled: Boolean) {
+        showSplash = enabled
+        prefs.showSplash = enabled
+    }
+
+    private fun measureCloudLatency() {
+        val now = System.currentTimeMillis()
+        if (!cloudClient.isBrokerConnected) return
+        if (now - lastCloudPingSentMs < 5000L) return
+        lastCloudPingSentMs = now
+        pendingCloudPingMs = now
+        viewModelScope.launch {
+            val ok = cloudClient.publishCommand("ping")
+            if (!ok) pendingCloudPingMs = 0L
         }
     }
 
@@ -339,6 +378,10 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
                     lanOnline = false
                     ensureCloudRunning()
                     updateTransportSelection()
+                    if (transportMode == TransportMode.CLOUD &&
+                        System.currentTimeMillis() - lastCloudPingSentMs >= 25000L) {
+                        measureCloudLatency()
+                    }
                     delay(2000L)
                     continue
                 }
@@ -349,6 +392,7 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
                     consecutivePollFailures = 0
                     lanOnline = true
                     recordHttpPoll(true)
+                    if (client.lastLanRttMs > 0) latencyMs = client.lastLanRttMs
                     val st = res.getOrThrow()
                     status = st
                     syncDeviceIdFromLan(st)
@@ -361,6 +405,8 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
                 } else {
                     if (transportMode != TransportMode.CLOUD) {
                         recordHttpPoll(false)
+                    } else if (System.currentTimeMillis() - lastCloudPingSentMs >= 25000L) {
+                        measureCloudLatency()
                     }
                     consecutivePollFailures++
                     if (consecutivePollFailures >= 2) {
@@ -775,9 +821,10 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val res = client.saveCloudConfig(host, cleaned)
             if (res.isSuccess) {
-                showToast("Synced Cloud settings to Mochi!")
+                showToast(if (cleaned.enabled) "Saved & synced to QBit!" else "Cloud disabled on QBit (heap freed)")
                 delay(400L)
                 client.fetchStatus(host).onSuccess { st ->
+                    if (client.lastLanRttMs > 0) latencyMs = client.lastLanRttMs
                     status = st
                     syncDeviceIdFromLan(st)
                 }

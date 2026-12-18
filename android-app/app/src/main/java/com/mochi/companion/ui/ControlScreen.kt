@@ -201,12 +201,12 @@ fun ControlScreen(vm: MochiViewModel) {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Phone IMU Tilt (Gaze & Games)", fontSize = 13.sp, color = MochiText)
+                            Text("Phone Tilt", fontSize = 13.sp, color = MochiText)
                             Text(
                                 text = if (vm.phoneTiltEnabled) {
-                                    "Live Tilt X: %.2f | Y: %.2f".format(vm.phoneTiltX, vm.phoneTiltY)
+                                    "X: %.2f | Y: %.2f".format(vm.phoneTiltX, vm.phoneTiltY)
                                 } else {
-                                    "Steer Breakout, Space Shooter & Gaze by tilting phone"
+                                    "Tilt for gaze & games"
                                 },
                                 fontSize = 11.sp,
                                 color = if (vm.phoneTiltEnabled) MochiCyan else MochiMuted
@@ -301,18 +301,24 @@ fun ControlScreen(vm: MochiViewModel) {
                     Spacer(Modifier.height(4.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = { vm.doAction("feed") }, modifier = Modifier.weight(1f)) {
-                            Text("Feed ${st.botName}", fontSize = 12.sp, maxLines = 1)
+                            Text("Feed", fontSize = 12.sp, maxLines = 1)
                         }
-                        Button(onClick = { vm.doAction("blink") }, modifier = Modifier.weight(1f)) {
+                        Button(onClick = { vm.doAction("drink") }, modifier = Modifier.weight(1f)) {
+                            Text("Hydrate", fontSize = 12.sp, maxLines = 1)
+                        }
+                        OutlinedButton(onClick = { vm.doAction("blink") }, modifier = Modifier.weight(1f)) {
                             Text("Blink", fontSize = 12.sp)
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = { vm.doAction("tap") }, modifier = Modifier.weight(1f)) {
-                            Text("Boop / Tap", fontSize = 12.sp)
+                            Text("Boop", fontSize = 12.sp)
                         }
                         Button(onClick = { vm.doAction("shake") }, modifier = Modifier.weight(1f)) {
-                            Text("Shake -> Dizzy", fontSize = 12.sp)
+                            Text("Shake", fontSize = 12.sp)
+                        }
+                        OutlinedButton(onClick = { vm.doAction("wake") }, modifier = Modifier.weight(1f)) {
+                            Text("Wake", fontSize = 12.sp)
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -325,7 +331,7 @@ fun ControlScreen(vm: MochiViewModel) {
                         FilterChip(
                             selected = st.autoDemo,
                             onClick = { vm.doAction("autodemo") },
-                            label = { Text("Auto-Demo: ${if (st.autoDemo) "ON" else "OFF"}") },
+                            label = { Text("Demo: ${if (st.autoDemo) "ON" else "OFF"}") },
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -398,20 +404,30 @@ fun ControlScreen(vm: MochiViewModel) {
                         OutlinedButton(onClick = { vm.playMacro(3) }, modifier = Modifier.weight(1f)) { Text("Peek", fontSize = 12.sp) }
                     }
                     val pomoTxt = if (st.pomodoroActive) {
-                        "%02d:%02d".format(st.pomodoroSec / 60, st.pomodoroSec % 60)
+                        val prefix = if (st.pomodoroBreak) "BREAK" else "FOCUS"
+                        "$prefix %02d:%02d".format(st.pomodoroSec / 60, st.pomodoroSec % 60)
                     } else "READY"
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Focus Timer", color = MochiMuted, fontSize = 13.sp)
-                        Text(pomoTxt, color = MochiCyan, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text("Pomodoro Timer", color = MochiMuted, fontSize = 13.sp)
+                        Text(
+                            pomoTxt,
+                            color = if (st.pomodoroBreak) MochiGreen else MochiCyan,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Button(onClick = { vm.startPomodoro(15) }, modifier = Modifier.weight(1f)) { Text("15m", fontSize = 12.sp) }
-                        Button(onClick = { vm.startPomodoro(25) }, modifier = Modifier.weight(1f)) { Text("25m", fontSize = 12.sp) }
-                        OutlinedButton(onClick = { vm.startPomodoro(0) }, modifier = Modifier.weight(1f)) { Text("Stop", fontSize = 12.sp) }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(5, 15, 25, 45).forEach { m ->
+                            Button(onClick = { vm.startPomodoro(m) }) { Text("${m}m", fontSize = 12.sp) }
+                        }
+                        OutlinedButton(onClick = { vm.startPomodoro(0) }) { Text("Stop", fontSize = 12.sp) }
                         FilterChip(
                             selected = st.clockActive,
                             onClick = { vm.toggleClock(!st.clockActive) },
