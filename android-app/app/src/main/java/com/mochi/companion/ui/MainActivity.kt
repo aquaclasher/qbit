@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Gamepad
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Movie
@@ -62,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mochi.companion.data.MOCHI_EMOTIONS
+import com.mochi.companion.data.TransportMode
 
 class MainActivity : ComponentActivity() {
     private val vm: MochiViewModel by viewModels()
@@ -255,19 +257,39 @@ private fun MochiTopBar(vm: MochiViewModel, onOpenConnect: () -> Unit) {
                         color = MochiText
                     )
                 }
-                val sub = if (vm.connected) {
-                    val battPart = if (st.battPresent) " • ${st.battPct}%" else ""
-                    "$emoName • ${st.ip}$battPart"
-                } else {
-                    "Offline Mode (Studio & Vault Ready)"
+                val sub = when (vm.transportMode) {
+                    TransportMode.CLOUD -> {
+                        val battPart = if (st.battPresent) " • ${st.battPct}%" else ""
+                        "$emoName • Cloud$battPart"
+                    }
+                    TransportMode.LAN -> {
+                        val battPart = if (st.battPresent) " • ${st.battPct}%" else ""
+                        "$emoName • ${st.ip}$battPart"
+                    }
+                    TransportMode.OFFLINE -> "Offline Mode (Studio & Vault Ready)"
                 }
                 Text(sub, color = MochiMuted, fontSize = 12.sp, maxLines = 1)
             }
 
+            val badgeColor = when (vm.transportMode) {
+                TransportMode.CLOUD -> MochiViolet
+                TransportMode.LAN -> MochiCyan
+                TransportMode.OFFLINE -> MochiBorder
+            }
+            val badgeLabel = when (vm.transportMode) {
+                TransportMode.CLOUD -> "CLOUD"
+                TransportMode.LAN -> st.mode
+                TransportMode.OFFLINE -> "Connect"
+            }
+            val badgeIcon = if (vm.transportMode == TransportMode.CLOUD) {
+                Icons.Rounded.Cloud
+            } else {
+                Icons.Rounded.Wifi
+            }
             Surface(
                 shape = RoundedCornerShape(999.dp),
-                color = if (vm.connected) MochiCyan.copy(alpha = 0.16f) else MochiCardAlt,
-                border = BorderStroke(1.dp, if (vm.connected) MochiCyan else MochiBorder),
+                color = if (vm.connected) badgeColor.copy(alpha = 0.16f) else MochiCardAlt,
+                border = BorderStroke(1.dp, badgeColor),
                 modifier = Modifier.clickable { onOpenConnect() }
             ) {
                 Row(
@@ -275,15 +297,15 @@ private fun MochiTopBar(vm: MochiViewModel, onOpenConnect: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        Icons.Rounded.Wifi,
+                        badgeIcon,
                         contentDescription = "Connection",
-                        tint = if (vm.connected) MochiCyan else MochiMuted,
+                        tint = if (vm.connected) badgeColor else MochiMuted,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(Modifier.width(5.dp))
                     Text(
-                        text = if (vm.connected) st.mode else "Connect",
-                        color = if (vm.connected) MochiCyan else MochiText,
+                        text = badgeLabel,
+                        color = if (vm.connected) badgeColor else MochiText,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
                     )

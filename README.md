@@ -15,9 +15,9 @@ A custom-remixed **QBit** desktop & keychain companion bot built around an **ESP
 - **6 On-Device Mini-Games:** *Mochi Jump*, *Reaction Reflex*, *Flappy Mochi*, *Tower Stacker*, *Tilt Breakout*, and *Space Shooter*.
 - **Desk Utilities & Power Smarts:** Built-in NTP Clock & Weather screen, Pomodoro focus timer, optional TP4056 + GPIO 0 battery telemetry, and automatic STA Wi-Fi modem-sleep when idle.
 - **Native Android Companion App (`android-app/`):**
-  - Auto-discovery via `mochi.local` (mDNS) or SoftAP (`MochiBot-Setup` / `192.168.4.1`) with full offline mode.
-  - **OLED Image Studio:** 7 1-bit dithering/edge engines (*Atkinson*, *Serpentine Floyd-Steinberg*, *Bayer 4×4 & 8×8*, *Adaptive Manga*, *Sobel Neon Outline*, *Otsu Logo*), unsharp mask sharpening, local contrast enhancement, sticky pinch/drag framing, lockable pixel brush/eraser, and **Offline Vault**.
-  - **Live Video / GIF Streamer:** One-time decode with real-time pinch/zoom/pan framing and 4-frame buffered UDP streaming (`port 4210`).
+  - Auto-discovery via `mochi.local` (mDNS) or SoftAP (`MochiBot-Setup` / `192.168.4.1`) with full offline mode, **5 saved Wi-Fi networks**, and **Any-Network Cloud Access** via free **HiveMQ Cloud MQTT-TLS (port 8883)** with automatic LAN ↔ Cloud failover.
+  - **OLED Image Studio:** 7 1-bit dithering/edge engines (*Atkinson*, *Serpentine Floyd-Steinberg*, *Bayer 4×4 & 8×8*, *Adaptive Manga*, *Sobel Neon Outline*, *Otsu Logo*), unsharp mask sharpening, local contrast enhancement, sticky pinch/drag framing, lockable pixel brush/eraser with undo/redo, and **Offline Vault** (with custom SAF folder & PNG export).
+  - **Live Video / GIF Streamer:** One-time decode with real-time pinch/zoom/pan framing and 24-frame buffered UDP streaming (`port 4210`), plus low-latency **Phone IMU Tilt** & **Bluetooth/Xbox Gamepad** control.
   - **Built-In Updates:** 1-tap App self-update and wireless ESP32-C3 firmware OTA from [GitHub Releases](https://github.com/aquaclasher/qbit/releases/latest).
 
 ---
@@ -67,7 +67,7 @@ Grab the latest pre-built **Android APK** (`MochiCompanion-v*.apk`) and **ESP32-
 ## Building from Source
 
 ### Firmware (`main/`)
-1. Install **ESP32 Arduino Core** (`esp32:esp32`) and the **`U8g2`** library.
+1. Install **ESP32 Arduino Core** (`esp32:esp32`) plus the **`U8g2`** and **`PubSubClient`** libraries.
 2. Select board **`ESP32C3 Dev Module`** (`USB CDC On Boot: Enabled`, `Partition Scheme: Minimal SPIFFS (1.9MB APP with OTA/128KB SPIFFS)`) and upload [main/main.ino](main/main.ino).
 
 ### Android Companion App (`android-app/`)

@@ -1,6 +1,8 @@
 package com.mochi.companion.data
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
 import okhttp3.FormBody
@@ -14,16 +16,17 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.Inet4Address
 import java.net.InetAddress
 import java.util.concurrent.TimeUnit
 
 class MochiClient {
     private val http = OkHttpClient.Builder()
         .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
-        .connectTimeout(3500, TimeUnit.MILLISECONDS)
-        .readTimeout(5000, TimeUnit.MILLISECONDS)
-        .writeTimeout(5000, TimeUnit.MILLISECONDS)
-        .retryOnConnectionFailure(true)
+        .connectTimeout(4000, TimeUnit.MILLISECONDS)
+        .readTimeout(5500, TimeUnit.MILLISECONDS)
+        .writeTimeout(5500, TimeUnit.MILLISECONDS)
+        .retryOnConnectionFailure(false)
         .build()
 
     private val otaHttp = OkHttpClient.Builder()
@@ -32,128 +35,157 @@ class MochiClient {
         .writeTimeout(45000, TimeUnit.MILLISECONDS)
         .build()
 
+    private val lanHttpMutex = Mutex()
     private var udpSocket: DatagramSocket? = null
     private var cachedUdpHost: String? = null
     private var cachedUdpAddress: InetAddress? = null
+    private var cachedHttpHost: String? = null
+    private var cachedHttpIp: String? = null
+    private var cachedHttpResolvedMs: Long = 0L
 
     private fun normalizeBaseUrl(host: String): String {
         val h = host.trim().removePrefix("http://").removePrefix("https://").trimEnd('/')
         return "http://$h"
     }
 
+    private fun resolveHttpBaseUrl(host: String): String {
+        val clean = host.trim().removePrefix("http://").removePrefix("https://").trimEnd('/')
+        val hostPart = clean.substringBefore('/')
+        val hostname = hostPart.substringBefore(':')
+        val portPart = if (':' in hostPart) ":" + hostPart.substringAfter(':') else ""
+        if (hostname.isEmpty()) return "http://$clean"
+        val now = System.currentTimeMillis()
+        if (hostname == cachedHttpHost && cachedHttpIp != null && (now - cachedHttpResolvedMs) < 60_000L) {
+            return "http://$cachedHttpIp$portPart"
+        }
+        val ip = runCatching {
+            val all = InetAddress.getAllByName(hostname)
+            (all.firstOrNull { it is Inet4Address } ?: all.firstOrNull())?.hostAddress
+        }.getOrNull()
+        return if (!ip.isNullOrBlank()) {
+            cachedHttpHost = hostname
+            cachedHttpIp = ip
+            cachedHttpResolvedMs = now
+            "http://$ip$portPart"
+        } else {
+            "http://$clean"
+        }
+    }
+
     suspend fun fetchStatus(host: String): Result<MochiStatus> = withContext(Dispatchers.IO) {
-        runCatching {
-            val req = Request.Builder()
-                .url("${normalizeBaseUrl(host)}/api/status")
-                .header("Connection", "close")
-                .get()
-                .build()
-            http.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-                val body = resp.body?.string() ?: throw IOException("Empty body")
-                val j = JSONObject(body)
-                MochiStatus(
-                    emotion = j.optInt("emotion", 0),
-                    autoDemo = j.optBoolean("autoDemo", false),
-                    living = j.optBoolean("living", true),
-                    demoMs = j.optInt("demoMs", 4000),
-                    hungryMin = j.optInt("hungryMin", 2),
-                    contrast = j.optInt("contrast", 200),
-                    flip = j.optBoolean("flip", false),
-                    wifiLowPwr = j.optBoolean("wifiLowPwr", true),
-                    wifiOn = j.optBoolean("wifiOn", true),
-                    touchMode = j.optInt("touchMode", 0),
-                    imuMode = j.optInt("imuMode", 0),
-                    deskActive = j.optBoolean("deskActive", true),
-                    clockActive = j.optBoolean("clockActive", false),
-                    botName = j.optString("botName", "MOCHI"),
-                    userName = j.optString("userName", ""),
-                    modeId = j.optInt("modeId", 0),
-                    bestJump = j.optInt("bestJump", 0),
-                    bestReflex = j.optInt("bestReflex", 0),
-                    bestFlappy = j.optInt("bestFlappy", 0),
-                    bestStack = j.optInt("bestStack", 0),
-                    bestBreakout = j.optInt("bestBreakout", 0),
-                    bestSpace = j.optInt("bestSpace", 0),
-                    battPresent = j.optBoolean("battPresent", false),
-                    battMv = j.optInt("battMv", 0),
-                    battPct = j.optInt("battPct", 0),
-                    battState = j.optString("battState", "Not Wired"),
-                    udpPort = j.optInt("udpPort", 4210),
-                    udpRx = j.optLong("udpRx", 0L),
-                    udpLost = j.optLong("udpLost", 0L),
-                    udpBuf = j.optInt("udpBuf", 0),
-                    udpBufCap = j.optInt("udpBufCap", 24),
-                    pomodoroActive = j.optBoolean("pomodoroActive", false),
-                    pomodoroSec = j.optLong("pomodoroSec", 0L),
-                    imu = j.optBoolean("imu", false),
-                    mode = j.optString("mode", "STA"),
-                    ip = j.optString("ip", "--"),
-                    rssi = j.optInt("rssi", 0),
-                    cpuMhz = j.optInt("cpuMhz", 80),
-                    heap = j.optLong("heap", 0L),
-                    uptime = j.optLong("uptime", 0L),
-                    fw = j.optString("fw", "--")
-                )
+        lanHttpMutex.withLock {
+            runCatching {
+                val req = Request.Builder()
+                    .url("${resolveHttpBaseUrl(host)}/api/status")
+                    .header("Connection", "close")
+                    .get()
+                    .build()
+                http.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                    val body = resp.body?.string() ?: throw IOException("Empty body")
+                    parseMochiStatusJson(body)
+                }
+            }.onFailure {
+                cachedHttpIp = null
             }
         }
     }
 
     suspend fun postForm(host: String, path: String, params: Map<String, String>): Result<String> =
         withContext(Dispatchers.IO) {
-            runCatching {
-                val form = FormBody.Builder()
-                params.forEach { (k, v) -> form.add(k, v) }
-                val req = Request.Builder()
-                    .url("${normalizeBaseUrl(host)}$path")
-                    .header("Connection", "close")
-                    .post(form.build())
-                    .build()
-                http.newCall(req).execute().use { resp ->
-                    val text = resp.body?.string().orEmpty()
-                    if (!resp.isSuccessful) throw IOException(text.ifEmpty { "HTTP ${resp.code}" })
-                    text
+            lanHttpMutex.withLock {
+                runCatching {
+                    val form = FormBody.Builder()
+                    params.forEach { (k, v) -> form.add(k, v) }
+                    val req = Request.Builder()
+                        .url("${resolveHttpBaseUrl(host)}$path")
+                        .header("Connection", "close")
+                        .post(form.build())
+                        .build()
+                    http.newCall(req).execute().use { resp ->
+                        val text = resp.body?.string().orEmpty()
+                        if (!resp.isSuccessful) throw IOException(text.ifEmpty { "HTTP ${resp.code}" })
+                        text
+                    }
+                }.onFailure {
+                    cachedHttpIp = null
                 }
             }
         }
 
-    suspend fun sendBitmapXbm(host: String, frame1024: ByteArray): Result<String> {
-        val hex = StringBuilder(2048)
-        for (i in 0 until 1024) {
-            val b = frame1024[i].toInt() and 0xFF
-            hex.append(HEX_CHARS[b ushr 4])
-            hex.append(HEX_CHARS[b and 0x0F])
-        }
-        return postForm(host, "/api/bitmap", mapOf("hex" to hex.toString()))
-    }
+    suspend fun sendBitmapXbm(host: String, frame1024: ByteArray): Result<String> =
+        postForm(host, "/api/bitmap", mapOf("hex" to frameToHex(frame1024)))
 
     suspend fun clearBitmap(host: String): Result<String> =
         postForm(host, "/api/bitmap", mapOf("clear" to "1"))
 
     suspend fun fetchWifiList(host: String): Result<Pair<List<String>, String>> =
         withContext(Dispatchers.IO) {
-            runCatching {
-                val req = Request.Builder()
-                    .url("${normalizeBaseUrl(host)}/api/wifi/list")
-                    .header("Connection", "close")
-                    .get()
-                    .build()
-                http.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-                    val j = JSONObject(resp.body?.string() ?: "{}")
-                    val active = j.optString("active", "")
-                    val arr = j.optJSONArray("ssids")
-                    val list = mutableListOf<String>()
-                    if (arr != null) {
-                        for (i in 0 until arr.length()) {
-                            val s = arr.optString(i, "")
-                            if (s.isNotEmpty()) list.add(s)
+            lanHttpMutex.withLock {
+                runCatching {
+                    val req = Request.Builder()
+                        .url("${resolveHttpBaseUrl(host)}/api/wifi/list")
+                        .header("Connection", "close")
+                        .get()
+                        .build()
+                    http.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                        val j = JSONObject(resp.body?.string() ?: "{}")
+                        val active = j.optString("active", "")
+                        val arr = j.optJSONArray("ssids")
+                        val list = mutableListOf<String>()
+                        if (arr != null) {
+                            for (i in 0 until arr.length()) {
+                                val s = arr.optString(i, "")
+                                if (s.isNotEmpty()) list.add(s)
+                            }
                         }
+                        list.toList() to active
                     }
-                    list.toList() to active
+                }.onFailure {
+                    cachedHttpIp = null
                 }
             }
         }
+
+    suspend fun fetchCloudConfig(host: String): Result<CloudConfig> =
+        withContext(Dispatchers.IO) {
+            lanHttpMutex.withLock {
+                runCatching {
+                    val req = Request.Builder()
+                        .url("${resolveHttpBaseUrl(host)}/api/cloud")
+                        .header("Connection", "close")
+                        .get()
+                        .build()
+                    http.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                        val j = JSONObject(resp.body?.string() ?: "{}")
+                        CloudConfig(
+                            enabled = j.optBoolean("enabled", false),
+                            host = j.optString("host", ""),
+                            port = j.optInt("port", 8883),
+                            username = j.optString("user", ""),
+                            password = "",
+                            deviceId = j.optString("deviceId", "")
+                        )
+                    }
+                }
+            }
+        }
+
+    suspend fun saveCloudConfig(host: String, cfg: CloudConfig): Result<String> {
+        val params = mutableMapOf(
+            "enabled" to if (cfg.enabled) "1" else "0",
+            "host" to cfg.host.trim(),
+            "port" to cfg.port.coerceIn(1, 65535).toString(),
+            "user" to cfg.username.trim(),
+            "deviceId" to cfg.deviceId.trim()
+        )
+        if (cfg.password.isNotEmpty()) {
+            params["pass"] = cfg.password
+        }
+        return postForm(host, "/api/cloud", params)
+    }
 
     suspend fun addWifi(host: String, ssid: String, pass: String, reboot: Boolean): Result<String> =
         postForm(
@@ -241,6 +273,9 @@ class MochiClient {
     fun invalidateUdpHostCache() {
         cachedUdpHost = null
         cachedUdpAddress = null
+        cachedHttpHost = null
+        cachedHttpIp = null
+        cachedHttpResolvedMs = 0L
     }
 
     private fun resolveHostCached(host: String): InetAddress? {
@@ -299,5 +334,15 @@ class MochiClient {
 
     companion object {
         private val HEX_CHARS = "0123456789ABCDEF".toCharArray()
+
+        fun frameToHex(frame1024: ByteArray): String {
+            val hex = StringBuilder(2048)
+            for (i in 0 until 1024) {
+                val b = frame1024[i].toInt() and 0xFF
+                hex.append(HEX_CHARS[b ushr 4])
+                hex.append(HEX_CHARS[b and 0x0F])
+            }
+            return hex.toString()
+        }
     }
 }

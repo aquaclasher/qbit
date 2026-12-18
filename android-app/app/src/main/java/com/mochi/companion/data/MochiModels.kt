@@ -1,10 +1,28 @@
 package com.mochi.companion.data
 
+import org.json.JSONObject
+
 enum class OledTint(val label: String, val colorHex: Long) {
     WHITE("OLED White", 0xFFF1F5F9L),
     CYAN("Ice Cyan", 0xFF67E8F9L),
     BLUE("SH1106 Blue", 0xFF60A5FAL)
 }
+
+enum class TransportMode {
+    OFFLINE,
+    LAN,
+    CLOUD
+}
+
+data class CloudConfig(
+    val enabled: Boolean = false,
+    val host: String = "",
+    val port: Int = 8883,
+    val username: String = "",
+    val password: String = "",
+    val deviceId: String = "",
+    val forceCloud: Boolean = false
+)
 
 data class EmotionItem(
     val id: Int,
@@ -68,8 +86,61 @@ data class MochiStatus(
     val cpuMhz: Int = 80,
     val heap: Long = 0,
     val uptime: Long = 0,
-    val fw: String = "--"
+    val fw: String = "--",
+    val cloudEn: Boolean = false,
+    val cloudOk: Boolean = false,
+    val deviceId: String = ""
 )
+
+fun parseMochiStatusJson(body: String): MochiStatus {
+    val j = JSONObject(body)
+    return MochiStatus(
+        emotion = j.optInt("emotion", 0),
+        autoDemo = j.optBoolean("autoDemo", false),
+        living = j.optBoolean("living", true),
+        demoMs = j.optInt("demoMs", 4000),
+        hungryMin = j.optInt("hungryMin", 2),
+        contrast = j.optInt("contrast", 200),
+        flip = j.optBoolean("flip", false),
+        wifiLowPwr = j.optBoolean("wifiLowPwr", true),
+        wifiOn = j.optBoolean("wifiOn", true),
+        touchMode = j.optInt("touchMode", 0),
+        imuMode = j.optInt("imuMode", 0),
+        deskActive = j.optBoolean("deskActive", true),
+        clockActive = j.optBoolean("clockActive", false),
+        botName = j.optString("botName", "MOCHI"),
+        userName = j.optString("userName", ""),
+        modeId = j.optInt("modeId", 0),
+        bestJump = j.optInt("bestJump", 0),
+        bestReflex = j.optInt("bestReflex", 0),
+        bestFlappy = j.optInt("bestFlappy", 0),
+        bestStack = j.optInt("bestStack", 0),
+        bestBreakout = j.optInt("bestBreakout", 0),
+        bestSpace = j.optInt("bestSpace", 0),
+        battPresent = j.optBoolean("battPresent", false),
+        battMv = j.optInt("battMv", 0),
+        battPct = j.optInt("battPct", 0),
+        battState = j.optString("battState", "Not Wired"),
+        udpPort = j.optInt("udpPort", 4210),
+        udpRx = j.optLong("udpRx", 0L),
+        udpLost = j.optLong("udpLost", 0L),
+        udpBuf = j.optInt("udpBuf", 0),
+        udpBufCap = j.optInt("udpBufCap", 24),
+        pomodoroActive = j.optBoolean("pomodoroActive", false),
+        pomodoroSec = j.optLong("pomodoroSec", 0L),
+        imu = j.optBoolean("imu", false),
+        mode = j.optString("mode", "STA"),
+        ip = j.optString("ip", "--"),
+        rssi = j.optInt("rssi", 0),
+        cpuMhz = j.optInt("cpuMhz", 80),
+        heap = j.optLong("heap", 0L),
+        uptime = j.optLong("uptime", 0L),
+        fw = j.optString("fw", "--"),
+        cloudEn = j.optBoolean("cloudEn", false),
+        cloudOk = j.optBoolean("cloudOk", false),
+        deviceId = j.optString("deviceId", "")
+    )
+}
 
 data class DiscoveredDevice(
     val serviceName: String,

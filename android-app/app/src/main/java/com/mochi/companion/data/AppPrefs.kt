@@ -52,6 +52,28 @@ class AppPrefs(context: Context) {
             prefs.edit().putString("vault_folder_label", value.ifBlank { "Private App Storage" }).apply()
         }
 
+    var cloudConfig: CloudConfig
+        get() = CloudConfig(
+            enabled = prefs.getBoolean("cloud_enabled", false),
+            host = prefs.getString("cloud_host", "") ?: "",
+            port = prefs.getInt("cloud_port", 8883).coerceIn(1, 65535),
+            username = prefs.getString("cloud_user", "") ?: "",
+            password = prefs.getString("cloud_pass", "") ?: "",
+            deviceId = prefs.getString("cloud_device_id", "") ?: "",
+            forceCloud = prefs.getBoolean("cloud_force", false)
+        )
+        set(value) {
+            prefs.edit()
+                .putBoolean("cloud_enabled", value.enabled)
+                .putString("cloud_host", value.host.trim())
+                .putInt("cloud_port", value.port.coerceIn(1, 65535))
+                .putString("cloud_user", value.username.trim())
+                .putString("cloud_pass", value.password)
+                .putString("cloud_device_id", value.deviceId.trim())
+                .putBoolean("cloud_force", value.forceCloud)
+                .apply()
+        }
+
     fun getSavedHosts(): List<String> {
         val raw = prefs.getString("saved_hosts", "mochi.local,192.168.4.1") ?: "mochi.local,192.168.4.1"
         return raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }.distinct()

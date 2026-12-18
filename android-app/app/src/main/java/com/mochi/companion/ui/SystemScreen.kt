@@ -35,6 +35,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mochi.companion.BuildConfig
+import com.mochi.companion.data.TransportMode
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -50,16 +51,36 @@ fun SystemScreen(vm: MochiViewModel) {
     var brightness by remember { mutableFloatStateOf(st.contrast.toFloat()) }
     var demoMs by remember { mutableFloatStateOf(st.demoMs.toFloat()) }
     var repoInp by remember { mutableStateOf(vm.githubRepo) }
+    var cldEnabledInp by remember { mutableStateOf(vm.cloudConfig.enabled) }
+    var cldHostInp by remember { mutableStateOf(vm.cloudConfig.host) }
+    var cldPortInp by remember { mutableStateOf(vm.cloudConfig.port.toString()) }
+    var cldUserInp by remember { mutableStateOf(vm.cloudConfig.username) }
+    var cldPassInp by remember { mutableStateOf(vm.cloudConfig.password) }
+    var cldDevIdInp by remember { mutableStateOf(vm.cloudConfig.deviceId.ifBlank { st.deviceId }) }
+    var cldForceInp by remember { mutableStateOf(vm.cloudConfig.forceCloud) }
     var ssidInp by remember { mutableStateOf("") }
     var passInp by remember { mutableStateOf("") }
 
-    LaunchedEffect(st.botName, st.userName, st.contrast, st.demoMs) {
+    LaunchedEffect(st.botName, st.userName, st.contrast, st.demoMs, st.deviceId) {
         if (vm.connected) {
             botNameInp = st.botName
             userNameInp = st.userName
             brightness = st.contrast.toFloat()
             demoMs = st.demoMs.toFloat()
+            if (cldDevIdInp.isBlank() && st.deviceId.isNotBlank()) {
+                cldDevIdInp = st.deviceId
+            }
         }
+    }
+
+    LaunchedEffect(vm.cloudConfig) {
+        cldEnabledInp = vm.cloudConfig.enabled
+        if (vm.cloudConfig.host.isNotBlank()) cldHostInp = vm.cloudConfig.host
+        cldPortInp = vm.cloudConfig.port.toString()
+        if (vm.cloudConfig.username.isNotBlank()) cldUserInp = vm.cloudConfig.username
+        if (vm.cloudConfig.password.isNotBlank()) cldPassInp = vm.cloudConfig.password
+        if (vm.cloudConfig.deviceId.isNotBlank()) cldDevIdInp = vm.cloudConfig.deviceId
+        cldForceInp = vm.cloudConfig.forceCloud
     }
 
     LazyColumn(
@@ -71,7 +92,22 @@ fun SystemScreen(vm: MochiViewModel) {
         item {
             MochiSectionCard(title = "Live Device Telemetry") {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    KvRow(
+                        "Transport",
+                        when (vm.transportMode) {
+                            TransportMode.LAN -> "Local Wi-Fi (${st.mode})"
+                            TransportMode.CLOUD -> "Cloud MQTT TLS"
+                            TransportMode.OFFLINE -> "Offline"
+                        }
+                    )
                     KvRow("Status", if (vm.connected) "Online (${st.mode})" else "Offline")
+                    KvRow(
+                        "ESP32 Cloud",
+                        if (!vm.connected) vm.cloudStateLabel
+                        else if (st.cloudOk) "Connected (${st.deviceId})"
+                        else if (st.cloudEn) "Enabled (Offline • ${st.deviceId})"
+                        else "Off (${st.deviceId})"
+                    )
                     KvRow("IP / Host", "${st.ip} (${vm.host})")
                     KvRow("Signal (RSSI)", if (st.mode == "AP") "SoftAP" else "${st.rssi} dBm")
                     KvRow(
@@ -171,7 +207,7 @@ fun SystemScreen(vm: MochiViewModel) {
 
                             Button(
                                 onClick = { vm.flashRemoteFirmwareOta() },
-                                enabled = rel.fwBinUrl != null && vm.connected && vm.updateProgress < 0f,
+                                enabled = rel.fwBinUrl != null && vm.transportMode == TransportMode.LAN && vm.updateProgress < 0f,
                                 modifier = Modifier.weight(1f)
                             ) { Text("Flash ESP32 FW", fontSize = 11.sp, maxLines = 1) }
                         }
@@ -179,7 +215,7 @@ fun SystemScreen(vm: MochiViewModel) {
 
                     OutlinedButton(
                         onClick = { binPicker.launch(arrayOf("application/octet-stream", "*/*")) },
-                        enabled = vm.connected && vm.updateProgress < 0f,
+                        enabled = vm.transportMode == TransportMode.LAN && vm.updateProgress < 0f,
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Flash Local .bin File (Wireless Web OTA)", fontSize = 12.sp) }
                 }
@@ -314,7 +350,110 @@ fun SystemScreen(vm: MochiViewModel) {
             }
         }
 
-        // 5. Multi-SSID Wi-Fi Provisioning (Up to 5 saved networks)
+        // 5. Any-Network Cloud Access (HiveMQ Cloud MQTT over TLS)
+        item {
+            MochiSectionCard(title = "Any-Network Cloud Access (MQTT TLS)") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Status: ${vm.cloudStateLabel}",
+                        color = if (vm.cloudBrokerConnected && vm.cloudBotOnline) MochiGreen else MochiCyan,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = "Use a free HiveMQ Cloud Serverless cluster (port 8883) so your phone automatically fails over from home Wi-Fi to mobile data anywhere.",
+                        color = MochiMuted,
+                        fontSize = 11.sp
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Enable Cloud Access", fontSize = 13.sp)
+                        Switch(
+                            checked = cldEnabledInp,
+                            onCheckedChange = { cldEnabledInp = it }
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Force Cloud Mode (Test on Home Wi-Fi)", fontSize = 12.sp)
+                        Switch(
+                            checked = cldForceInp,
+                            onCheckedChange = { cldForceInp = it }
+                        )
+                    }
+                    OutlinedTextField(
+                        value = cldHostInp,
+                        onValueChange = { cldHostInp = it },
+                        label = { Text("Broker Host (e.g. xxx.s1.eu.hivemq.cloud)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = cldPortInp,
+                            onValueChange = { cldPortInp = it.filter { ch -> ch.isDigit() }.take(5) },
+                            label = { Text("TLS Port") },
+                            singleLine = true,
+                            modifier = Modifier.weight(0.38f)
+                        )
+                        OutlinedTextField(
+                            value = cldDevIdInp,
+                            onValueChange = { cldDevIdInp = it },
+                            label = { Text("Device ID") },
+                            singleLine = true,
+                            modifier = Modifier.weight(0.62f)
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = cldUserInp,
+                            onValueChange = { cldUserInp = it },
+                            label = { Text("MQTT Username") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = cldPassInp,
+                            onValueChange = { cldPassInp = it },
+                            label = { Text("MQTT Password") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    val buildCloudCfg = {
+                        vm.cloudConfig.copy(
+                            enabled = cldEnabledInp,
+                            host = cldHostInp.trim(),
+                            port = cldPortInp.toIntOrNull()?.coerceIn(1, 65535) ?: 8883,
+                            username = cldUserInp.trim(),
+                            password = cldPassInp,
+                            deviceId = cldDevIdInp.trim(),
+                            forceCloud = cldForceInp
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { vm.saveCloudConfigOnPhone(buildCloudCfg()) },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Save on Phone", fontSize = 11.sp) }
+                        Button(
+                            onClick = { vm.syncCloudConfigToMochi(buildCloudCfg()) },
+                            enabled = vm.transportMode == TransportMode.LAN,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Sync to Mochi (LAN)", fontSize = 11.sp) }
+                    }
+                }
+            }
+        }
+
+        // 6. Multi-SSID Wi-Fi Provisioning (Up to 5 saved networks)
         item {
             MochiSectionCard(title = "Saved Wi-Fi Networks (${vm.savedWifiSsids.size}/5)") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -334,7 +473,7 @@ fun SystemScreen(vm: MochiViewModel) {
                                 )
                                 OutlinedButton(
                                     onClick = { vm.deleteWifiNetwork(idx) },
-                                    enabled = vm.connected,
+                                    enabled = vm.transportMode == TransportMode.LAN,
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                                 ) { Text("Remove", fontSize = 11.sp) }
                             }
@@ -369,18 +508,18 @@ fun SystemScreen(vm: MochiViewModel) {
                                 ssidInp = ""
                                 passInp = ""
                             },
-                            enabled = vm.connected,
+                            enabled = vm.transportMode == TransportMode.LAN,
                             modifier = Modifier.weight(1f)
                         ) { Text("Add Network", fontSize = 11.sp) }
                         Button(
                             onClick = { vm.addWifiNetwork(ssidInp, passInp, reboot = true) },
-                            enabled = vm.connected,
+                            enabled = vm.transportMode == TransportMode.LAN,
                             modifier = Modifier.weight(1f)
                         ) { Text("Add & Reboot", fontSize = 11.sp) }
                     }
                     Button(
                         onClick = { vm.resetWifi() },
-                        enabled = vm.connected,
+                        enabled = vm.transportMode == TransportMode.LAN,
                         colors = ButtonDefaults.buttonColors(containerColor = MochiRed),
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Clear All & Reset to AP", fontSize = 12.sp) }

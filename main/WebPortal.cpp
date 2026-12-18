@@ -17,13 +17,113 @@ int8_t hexVal(char c) {
     if (c >= 'A' && c <= 'F') return c - 'A' + 10;
     return -1;
 }
+
+bool findRawQueryValue(const char* query,
+                       size_t qLen,
+                       const char* key,
+                       const char*& valPtr,
+                       size_t& valLen) {
+    if (!query || qLen == 0 || !key || !key[0]) return false;
+    size_t kLen = strlen(key);
+    size_t pos = 0;
+    while (pos < qLen) {
+        size_t amp = pos;
+        while (amp < qLen && query[amp] != '&') ++amp;
+        size_t eq = pos;
+        while (eq < amp && query[eq] != '=') ++eq;
+        if (eq < amp && (eq - pos) == kLen && strncmp(query + pos, key, kLen) == 0) {
+            valPtr = query + eq + 1;
+            valLen = amp - (eq + 1);
+            return true;
+        }
+        pos = amp + 1;
+    }
+    return false;
+}
+
+bool parseQueryParam(const char* query,
+                     size_t qLen,
+                     const char* key,
+                     char* out,
+                     size_t outSize) {
+    if (!out || outSize == 0) return false;
+    out[0] = '\0';
+    const char* raw = nullptr;
+    size_t rawLen = 0;
+    if (!findRawQueryValue(query, qLen, key, raw, rawLen)) return false;
+
+    size_t j = 0;
+    for (size_t i = 0; i < rawLen && j + 1 < outSize; ++i) {
+        char c = raw[i];
+        if (c == '+') {
+            out[j++] = ' ';
+        } else if (c == '%' && i + 2 < rawLen) {
+            int8_t hi = hexVal(raw[i + 1]);
+            int8_t lo = hexVal(raw[i + 2]);
+            if (hi >= 0 && lo >= 0) {
+                out[j++] = static_cast<char>((hi << 4) | lo);
+                i += 2;
+            } else {
+                out[j++] = c;
+            }
+        } else {
+            out[j++] = c;
+        }
+    }
+    out[j] = '\0';
+    return true;
+}
 } // namespace
+
+struct WebPortal::ArgView {
+    const WebServer* srv;
+    const char*      query;
+    size_t           qLen;
+
+    bool get(const char* key, char* out, size_t outSize) const {
+        if (!out || outSize == 0) return false;
+        out[0] = '\0';
+        if (srv != nullptr) {
+            if (!srv->hasArg(key)) return false;
+            const String& v = srv->arg(key);
+            size_t len = v.length();
+            if (len >= outSize) len = outSize - 1;
+            memcpy(out, v.c_str(), len);
+            out[len] = '\0';
+            return true;
+        }
+        return parseQueryParam(query, qLen, key, out, outSize);
+    }
+
+    bool getRaw(const char* key, const char*& outPtr, size_t& outLen) const {
+        if (srv != nullptr) {
+            if (!srv->hasArg(key)) return false;
+            const String& v = srv->arg(key);
+            outPtr = v.c_str();
+            outLen = v.length();
+            return true;
+        }
+        return findRawQueryValue(query, qLen, key, outPtr, outLen);
+    }
+};
 
 void WebPortal::sanitizeName(const String& in, char* out, size_t maxLen) {
     size_t j = 0;
     for (size_t i = 0; i < in.length() && j + 1 < maxLen; ++i) {
         char c = in[i];
         if (c >= 32 && c <= 126 && c != '"' && c != '\\') {
+            out[j++] = c;
+        }
+    }
+    out[j] = '\0';
+}
+
+void WebPortal::sanitizeToken(const String& in, char* out, size_t maxLen) {
+    size_t j = 0;
+    for (size_t i = 0; i < in.length() && j + 1 < maxLen; ++i) {
+        char c = in[i];
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '-' || c == '_') {
             out[j++] = c;
         }
     }
@@ -43,6 +143,7 @@ WebPortal::WebPortal(EmotionEngine& engine,
       clockWeather_(clockWeather),
       battery_(battery),
       server_(80),
+      mqttClient_(tlsClient_),
       contrast_(200),
       flip_(false),
       wifiLowPwr_(true),
@@ -55,9 +156,23 @@ WebPortal::WebPortal(EmotionEngine& engine,
       otaTotalSize_(0),
       otaWritten_(0),
       otaLastPct_(255),
-      otaFailed_(false) {
+      otaFailed_(false),
+      otaActive_(false),
+      cloudEnabled_(false),
+      cloudStatusDirty_(false),
+      cloudPort_(8883),
+      lastCloudStatusMs_(0),
+      nextCloudRetryMs_(0),
+      cloudRetryDelayMs_(5000UL) {
     snprintf(botName_, sizeof(botName_), "MOCHI");
-    userName_[0] = '\0';
+    userName_[0]    = '\0';
+    cloudHost_[0]   = '\0';
+    cloudUser_[0]   = '\0';
+    cloudPass_[0]   = '\0';
+    deviceId_[0]    = '\0';
+    topicCmd_[0]    = '\0';
+    topicStatus_[0] = '\0';
+    topicOnline_[0] = '\0';
 }
 
 void WebPortal::begin() {
@@ -96,6 +211,12 @@ void WebPortal::begin() {
     engine_.setHungryIntervalMin(hungryMin);
 
     migrateLegacyWifi();
+    initCloudConfig();
+
+    mqttClient_.setBufferSize(2304);
+    mqttClient_.setCallback([this](char* topic, uint8_t* payload, unsigned int length) {
+        handleCloudMessage(topic, payload, length);
+    });
 
     setupRoutes();
     routesReady_ = true;
@@ -283,8 +404,11 @@ void WebPortal::startWifiStack() {
     }
 
     server_.begin();
+    server_.enableDelay(false);
     streamUdp_.begin(STREAM_UDP_PORT);
     setupArduinoOta();
+    nextCloudRetryMs_  = millis() + 2000UL;
+    cloudRetryDelayMs_ = 5000UL;
 
     if (isApMode_) {
         engine_.showBannerText("AP:192.168.4.1", 3500);
@@ -297,6 +421,10 @@ void WebPortal::stopWifiStack() {
     battery_.notifyLoadChange(millis());
     highPerfWifi_       = false;
     lastClientActiveMs_ = 0;
+    if (mqttClient_.connected()) {
+        mqttClient_.publish(topicOnline_, "0", true);
+        mqttClient_.disconnect();
+    }
     clockWeather_.exit();
     streamUdp_.stop();
     server_.stop();
@@ -371,6 +499,12 @@ void WebPortal::update(uint32_t nowMs) {
             WiFi.setSleep(true);
             highPerfWifi_ = false;
             battery_.notifyLoadChange(nowMs);
+        }
+
+        if (!isApMode_ && !otaActive_ &&
+            WiFi.status() == WL_CONNECTED &&
+            games_.getMode() != AppMode::STREAM) {
+            updateCloud(nowMs);
         }
     }
 
@@ -447,18 +581,20 @@ void WebPortal::setupRoutes() {
     server_.on("/icon-192.png", HTTP_GET, [this]() { handleIconPng(); });
     server_.on("/sw.js", HTTP_GET, [this]() { handleServiceWorker(); });
     server_.on("/api/status", HTTP_GET, [this]() { markClientActive(millis()); handleStatus(); });
-    server_.on("/api/emotion", HTTP_POST, [this]() { markClientActive(millis()); handleEmotion(); });
-    server_.on("/api/gaze", HTTP_POST, [this]() { markClientActive(millis()); handleGaze(); });
-    server_.on("/api/action", HTTP_POST, [this]() { markClientActive(millis()); handleAction(); });
-    server_.on("/api/banner", HTTP_POST, [this]() { markClientActive(millis()); handleBanner(); });
-    server_.on("/api/macro", HTTP_POST, [this]() { markClientActive(millis()); handleMacro(); });
-    server_.on("/api/pomodoro", HTTP_POST, [this]() { markClientActive(millis()); handlePomodoro(); });
-    server_.on("/api/game", HTTP_POST, [this]() { markClientActive(millis()); handleGame(); });
-    server_.on("/api/bitmap", HTTP_POST, [this]() { markClientActive(millis()); handleBitmap(); });
-    server_.on("/api/clock", HTTP_POST, [this]() { markClientActive(millis()); handleClock(); });
-    server_.on("/api/identity", HTTP_POST, [this]() { markClientActive(millis()); handleIdentity(); });
-    server_.on("/api/calibrate", HTTP_POST, [this]() { markClientActive(millis()); handleCalibrate(); });
-    server_.on("/api/settings", HTTP_POST, [this]() { markClientActive(millis()); handleSettings(); });
+    server_.on("/api/emotion", HTTP_POST, [this]() { handleHttpCmd("emotion"); });
+    server_.on("/api/gaze", HTTP_POST, [this]() { handleHttpCmd("gaze"); });
+    server_.on("/api/action", HTTP_POST, [this]() { handleHttpCmd("action"); });
+    server_.on("/api/banner", HTTP_POST, [this]() { handleHttpCmd("banner"); });
+    server_.on("/api/macro", HTTP_POST, [this]() { handleHttpCmd("macro"); });
+    server_.on("/api/pomodoro", HTTP_POST, [this]() { handleHttpCmd("pomodoro"); });
+    server_.on("/api/game", HTTP_POST, [this]() { handleHttpCmd("game"); });
+    server_.on("/api/bitmap", HTTP_POST, [this]() { handleHttpCmd("bitmap"); });
+    server_.on("/api/clock", HTTP_POST, [this]() { handleHttpCmd("clock"); });
+    server_.on("/api/identity", HTTP_POST, [this]() { handleHttpCmd("identity"); });
+    server_.on("/api/calibrate", HTTP_POST, [this]() { handleHttpCmd("calibrate"); });
+    server_.on("/api/settings", HTTP_POST, [this]() { handleHttpCmd("settings"); });
+    server_.on("/api/cloud", HTTP_GET, [this]() { markClientActive(millis()); handleCloudGet(); });
+    server_.on("/api/cloud", HTTP_POST, [this]() { markClientActive(millis()); handleCloudSave(); });
     server_.on("/api/wifi", HTTP_POST, [this]() { markClientActive(millis()); handleWifiSave(); });
     server_.on("/api/wifi/reset", HTTP_POST, [this]() { markClientActive(millis()); handleWifiReset(); });
     server_.on("/api/wifi/list", HTTP_GET, [this]() { markClientActive(millis()); handleWifiList(); });
@@ -477,7 +613,11 @@ void WebPortal::setupArduinoOta() {
 
     ArduinoOTA.onStart([this]() {
         markClientActive(millis());
+        otaActive_  = true;
         otaLastPct_ = 255;
+        if (mqttClient_.connected()) {
+            mqttClient_.disconnect();
+        }
         renderer_.renderOtaProgress(0, "IDE OTA");
     });
 
@@ -491,11 +631,13 @@ void WebPortal::setupArduinoOta() {
     });
 
     ArduinoOTA.onEnd([this]() {
+        otaActive_ = false;
         renderer_.renderOtaProgress(100, "REBOOTING");
     });
 
     ArduinoOTA.onError([this](ota_error_t error) {
         (void)error;
+        otaActive_ = false;
         engine_.showBannerText("OTA ERROR!", 2500);
     });
 
@@ -543,16 +685,15 @@ void WebPortal::handleServiceWorker() {
     server_.send_P(200, "application/javascript", SW_JS);
 }
 
-void WebPortal::handleStatus() {
+void WebPortal::buildStatusJson(char* out, size_t outSize) {
     IPAddress ip   = isApMode_ ? WiFi.softAPIP() : WiFi.localIP();
     int       rssi = isApMode_ ? 0 : WiFi.RSSI();
     char      ipStr[20];
     snprintf(ipStr, sizeof(ipStr), "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
 
-    char json[880];
     snprintf(
-        json,
-        sizeof(json),
+        out,
+        outSize,
         "{\"emotion\":%u,\"autoDemo\":%s,\"living\":%s,\"demoMs\":%u,\"hungryMin\":%u,\"contrast\":%u,\"flip\":%s,"
         "\"wifiLowPwr\":%s,\"wifiOn\":%s,\"touchMode\":%u,\"imuMode\":%u,\"deskActive\":%s,"
         "\"clockActive\":%s,\"botName\":\"%s\",\"userName\":\"%s\","
@@ -561,7 +702,8 @@ void WebPortal::handleStatus() {
         "\"battPresent\":%s,\"battMv\":%u,\"battPct\":%u,\"battState\":\"%s\","
         "\"udpPort\":%u,\"udpRx\":%lu,\"udpLost\":%lu,\"udpBuf\":%u,\"udpBufCap\":%u,"
         "\"pomodoroActive\":%s,\"pomodoroSec\":%lu,\"imu\":%s,\"mode\":\"%s\","
-        "\"ip\":\"%s\",\"rssi\":%d,\"cpuMhz\":%u,\"heap\":%lu,\"uptime\":%lu,\"fw\":\"%s\"}",
+        "\"ip\":\"%s\",\"rssi\":%d,\"cpuMhz\":%u,\"heap\":%lu,\"uptime\":%lu,\"fw\":\"%s\","
+        "\"cloudEn\":%s,\"cloudOk\":%s,\"deviceId\":\"%s\"}",
         static_cast<unsigned>(engine_.getEmotion()),
         engine_.isAutoDemo() ? "true" : "false",
         engine_.isLivingMode() ? "true" : "false",
@@ -602,265 +744,532 @@ void WebPortal::handleStatus() {
         static_cast<unsigned>(getCpuFrequencyMhz()),
         static_cast<unsigned long>(ESP.getFreeHeap()),
         static_cast<unsigned long>(millis() / 1000UL),
-        FIRMWARE_VERSION
+        FIRMWARE_VERSION,
+        cloudEnabled_ ? "true" : "false",
+        mqttClient_.connected() ? "true" : "false",
+        deviceId_
     );
+}
 
+void WebPortal::handleStatus() {
+    char json[1088];
+    buildStatusJson(json, sizeof(json));
     server_.send(200, "application/json", json);
 }
 
-void WebPortal::handleEmotion() {
-    if (!server_.hasArg("id")) {
-        server_.send(400, "text/plain", "missing id");
-        return;
+void WebPortal::handleHttpCmd(const char* cmd) {
+    markClientActive(millis());
+    ArgView args{&server_, nullptr, 0};
+    int code = 200;
+    const char* msg = "ok";
+    executeCommand(cmd, args, code, msg);
+    server_.send(code, "text/plain", msg);
+    if (code == 200) {
+        cloudStatusDirty_ = true;
     }
-    int id = server_.arg("id").toInt();
-    if (id < 0 || id >= static_cast<int>(EmotionID::COUNT)) {
-        id = 0;
-    }
-    clockWeather_.exit();
-    games_.exitToFace();
-    engine_.notifyInteraction();
-    engine_.setAutoDemo(false);
-    engine_.setEmotion(static_cast<EmotionID>(id));
-    server_.send(200, "text/plain", "ok");
 }
 
-void WebPortal::handleGaze() {
-    engine_.notifyInteraction();
-    if (server_.hasArg("center") && server_.arg("center") == "1") {
-        engine_.clearGaze();
-        games_.setExternalTilt(0.0f, 0.0f, millis());
-        server_.send(200, "text/plain", "ok");
+void WebPortal::executeCommand(const char* cmd,
+                               const ArgView& args,
+                               int& httpCode,
+                               const char*& replyMsg) {
+    httpCode = 200;
+    replyMsg = "ok";
+    char buf[40];
+
+    if (strcmp(cmd, "ping") == 0) {
         return;
     }
-    float x = server_.hasArg("x") ? server_.arg("x").toFloat() : 0.0f;
-    float y = server_.hasArg("y") ? server_.arg("y").toFloat() : 0.0f;
-    if (games_.needsTilt()) {
-        games_.setExternalTilt(x, y, millis());
-    } else {
-        engine_.setGaze(x, y);
-    }
-    server_.send(200, "text/plain", "ok");
-}
 
-void WebPortal::handleAction() {
-    engine_.notifyInteraction();
-    String type = server_.arg("type");
-    if (type == "blink") {
-        engine_.triggerBlink();
-    } else if (type == "tap") {
-        engine_.triggerTap();
-    } else if (type == "shake") {
-        engine_.triggerShake();
-    } else if (type == "feed") {
+    if (strcmp(cmd, "emotion") == 0) {
+        if (!args.get("id", buf, sizeof(buf))) {
+            httpCode = 400;
+            replyMsg = "missing id";
+            return;
+        }
+        int id = atoi(buf);
+        if (id < 0 || id >= static_cast<int>(EmotionID::COUNT)) {
+            id = 0;
+        }
         clockWeather_.exit();
         games_.exitToFace();
-        engine_.triggerFeed();
-    } else if (type == "next") {
-        clockWeather_.exit();
-        games_.exitToFace();
+        engine_.notifyInteraction();
         engine_.setAutoDemo(false);
-        engine_.nextEmotion();
-    } else if (type == "autodemo") {
-        clockWeather_.exit();
-        games_.exitToFace();
-        engine_.setAutoDemo(!engine_.isAutoDemo());
-    } else if (type == "living") {
-        engine_.setLivingMode(!engine_.isLivingMode());
-        if (engine_.isLivingMode()) {
+        engine_.setEmotion(static_cast<EmotionID>(id));
+        return;
+    }
+
+    if (strcmp(cmd, "gaze") == 0) {
+        engine_.notifyInteraction();
+        if (args.get("center", buf, sizeof(buf)) && strcmp(buf, "1") == 0) {
+            engine_.clearGaze();
+            games_.setExternalTilt(0.0f, 0.0f, millis());
+            return;
+        }
+        float x = args.get("x", buf, sizeof(buf)) ? static_cast<float>(atof(buf)) : 0.0f;
+        float y = args.get("y", buf, sizeof(buf)) ? static_cast<float>(atof(buf)) : 0.0f;
+        if (games_.needsTilt()) {
+            games_.setExternalTilt(x, y, millis());
+        } else {
+            engine_.setGaze(x, y);
+        }
+        return;
+    }
+
+    if (strcmp(cmd, "action") == 0) {
+        engine_.notifyInteraction();
+        buf[0] = '\0';
+        args.get("type", buf, sizeof(buf));
+        if (strcmp(buf, "blink") == 0) {
+            engine_.triggerBlink();
+        } else if (strcmp(buf, "tap") == 0) {
+            engine_.triggerTap();
+        } else if (strcmp(buf, "shake") == 0) {
+            engine_.triggerShake();
+        } else if (strcmp(buf, "feed") == 0) {
+            clockWeather_.exit();
+            games_.exitToFace();
+            engine_.triggerFeed();
+        } else if (strcmp(buf, "next") == 0) {
+            clockWeather_.exit();
+            games_.exitToFace();
             engine_.setAutoDemo(false);
+            engine_.nextEmotion();
+        } else if (strcmp(buf, "autodemo") == 0) {
+            clockWeather_.exit();
+            games_.exitToFace();
+            engine_.setAutoDemo(!engine_.isAutoDemo());
+        } else if (strcmp(buf, "living") == 0) {
+            engine_.setLivingMode(!engine_.isLivingMode());
+            if (engine_.isLivingMode()) {
+                engine_.setAutoDemo(false);
+            }
+        } else {
+            httpCode = 400;
+            replyMsg = "unknown action";
         }
-    } else {
-        server_.send(400, "text/plain", "unknown action");
-        return;
-    }
-    server_.send(200, "text/plain", "ok");
-}
-
-void WebPortal::handleBanner() {
-    engine_.notifyInteraction();
-    String   msg       = server_.arg("msg");
-    uint16_t ms        = server_.hasArg("ms") ? static_cast<uint16_t>(server_.arg("ms").toInt()) : 3000;
-    bool     dockRight = server_.hasArg("right") && (server_.arg("right").toInt() != 0);
-    if (ms < 500) ms = 500;
-    clockWeather_.exit();
-    games_.exitToFace();
-    engine_.showBannerText(msg.c_str(), ms, dockRight);
-    server_.send(200, "text/plain", "ok");
-}
-
-void WebPortal::handleMacro() {
-    engine_.notifyInteraction();
-    int id = server_.hasArg("id") ? server_.arg("id").toInt() : 0;
-    if (id < 0 || id > 3) id = 0;
-    clockWeather_.exit();
-    games_.exitToFace();
-    engine_.playMacro(static_cast<uint8_t>(id));
-    server_.send(200, "text/plain", "ok");
-}
-
-void WebPortal::handlePomodoro() {
-    int mins = server_.hasArg("min") ? server_.arg("min").toInt() : 0;
-    clockWeather_.exit();
-    games_.exitToFace();
-    if (mins <= 0) {
-        engine_.stopPomodoro();
-    } else {
-        engine_.startPomodoro(static_cast<uint16_t>(mins));
-    }
-    server_.send(200, "text/plain", "ok");
-}
-
-void WebPortal::handleGame() {
-    String mode = server_.arg("mode");
-    uint32_t now = millis();
-    clockWeather_.exit();
-    if (mode == "face") {
-        games_.exitToFace();
-    } else if (mode == "jump") {
-        games_.startJumpGame(now);
-    } else if (mode == "reflex") {
-        games_.startReflexGame(now);
-    } else if (mode == "flappy") {
-        games_.startFlappyGame(now);
-    } else if (mode == "stacker") {
-        games_.startStackerGame(now);
-    } else if (mode == "breakout") {
-        games_.startBreakoutGame(now);
-    } else if (mode == "space") {
-        games_.startSpaceGame(now);
-    } else if (mode == "tilt") {
-        float x = server_.hasArg("x") ? server_.arg("x").toFloat() : 0.0f;
-        float y = server_.hasArg("y") ? server_.arg("y").toFloat() : 0.0f;
-        games_.setExternalTilt(x, y, now);
-    } else if (mode == "tap") {
-        games_.onTap(now);
-    } else {
-        server_.send(400, "text/plain", "unknown game mode");
-        return;
-    }
-    server_.send(200, "text/plain", "ok");
-}
-
-void WebPortal::handleBitmap() {
-    clockWeather_.exit();
-    if (server_.hasArg("clear") && server_.arg("clear") == "1") {
-        games_.exitToFace();
-        server_.send(200, "text/plain", "ok");
-        return;
-    }
-    if (!server_.hasArg("hex")) {
-        server_.send(400, "text/plain", "missing hex");
-        return;
-    }
-    const String& hex = server_.arg("hex");
-    if (hex.length() < 2048) {
-        server_.send(400, "text/plain", "expected 2048 hex chars");
         return;
     }
 
-    uint8_t buf[1024];
-    for (size_t i = 0; i < 1024; ++i) {
-        int8_t hi = hexVal(hex[i * 2]);
-        int8_t lo = hexVal(hex[i * 2 + 1]);
-        if (hi < 0 || lo < 0) {
-            server_.send(400, "text/plain", "invalid hex");
-            return;
-        }
-        buf[i] = static_cast<uint8_t>((hi << 4) | lo);
-    }
-
-    games_.setCustomBitmap(buf);
-    server_.send(200, "text/plain", "ok");
-}
-
-void WebPortal::handleClock() {
-    bool open = server_.hasArg("open") ? (server_.arg("open").toInt() != 0) : !clockWeather_.isActive();
-    if (open) {
-        if (WiFi.status() != WL_CONNECTED) {
-            server_.send(400, "text/plain", "connect to home Wi-Fi first");
-            return;
-        }
-        games_.exitToFace();
-        clockWeather_.enter(millis());
-    } else {
+    if (strcmp(cmd, "banner") == 0) {
+        engine_.notifyInteraction();
+        char bmsg[32] = {0};
+        args.get("msg", bmsg, sizeof(bmsg));
+        uint16_t ms = args.get("ms", buf, sizeof(buf))
+                          ? static_cast<uint16_t>(atoi(buf))
+                          : 3000;
+        if (ms < 500) ms = 500;
+        bool dockRight = args.get("right", buf, sizeof(buf)) && (atoi(buf) != 0);
         clockWeather_.exit();
+        games_.exitToFace();
+        engine_.showBannerText(bmsg, ms, dockRight);
+        return;
     }
-    server_.send(200, "text/plain", "ok");
+
+    if (strcmp(cmd, "macro") == 0) {
+        engine_.notifyInteraction();
+        int id = args.get("id", buf, sizeof(buf)) ? atoi(buf) : 0;
+        if (id < 0 || id > 3) id = 0;
+        clockWeather_.exit();
+        games_.exitToFace();
+        engine_.playMacro(static_cast<uint8_t>(id));
+        return;
+    }
+
+    if (strcmp(cmd, "pomodoro") == 0) {
+        int mins = args.get("min", buf, sizeof(buf)) ? atoi(buf) : 0;
+        clockWeather_.exit();
+        games_.exitToFace();
+        if (mins <= 0) {
+            engine_.stopPomodoro();
+        } else {
+            engine_.startPomodoro(static_cast<uint16_t>(mins));
+        }
+        return;
+    }
+
+    if (strcmp(cmd, "game") == 0) {
+        buf[0] = '\0';
+        args.get("mode", buf, sizeof(buf));
+        uint32_t now = millis();
+        clockWeather_.exit();
+        if (strcmp(buf, "face") == 0) {
+            games_.exitToFace();
+        } else if (strcmp(buf, "jump") == 0) {
+            games_.startJumpGame(now);
+        } else if (strcmp(buf, "reflex") == 0) {
+            games_.startReflexGame(now);
+        } else if (strcmp(buf, "flappy") == 0) {
+            games_.startFlappyGame(now);
+        } else if (strcmp(buf, "stacker") == 0) {
+            games_.startStackerGame(now);
+        } else if (strcmp(buf, "breakout") == 0) {
+            games_.startBreakoutGame(now);
+        } else if (strcmp(buf, "space") == 0) {
+            games_.startSpaceGame(now);
+        } else if (strcmp(buf, "tilt") == 0) {
+            float x = args.get("x", buf, sizeof(buf)) ? static_cast<float>(atof(buf)) : 0.0f;
+            float y = args.get("y", buf, sizeof(buf)) ? static_cast<float>(atof(buf)) : 0.0f;
+            games_.setExternalTilt(x, y, now);
+        } else if (strcmp(buf, "tap") == 0) {
+            games_.onTap(now);
+        } else {
+            httpCode = 400;
+            replyMsg = "unknown game mode";
+        }
+        return;
+    }
+
+    if (strcmp(cmd, "bitmap") == 0) {
+        clockWeather_.exit();
+        if (args.get("clear", buf, sizeof(buf)) && strcmp(buf, "1") == 0) {
+            games_.exitToFace();
+            return;
+        }
+        const char* hexPtr = nullptr;
+        size_t hexLen = 0;
+        if (!args.getRaw("hex", hexPtr, hexLen)) {
+            httpCode = 400;
+            replyMsg = "missing hex";
+            return;
+        }
+        if (hexLen < 2048) {
+            httpCode = 400;
+            replyMsg = "expected 2048 hex chars";
+            return;
+        }
+        uint8_t img[1024];
+        for (size_t i = 0; i < 1024; ++i) {
+            int8_t hi = hexVal(hexPtr[i * 2]);
+            int8_t lo = hexVal(hexPtr[i * 2 + 1]);
+            if (hi < 0 || lo < 0) {
+                httpCode = 400;
+                replyMsg = "invalid hex";
+                return;
+            }
+            img[i] = static_cast<uint8_t>((hi << 4) | lo);
+        }
+        games_.setCustomBitmap(img);
+        return;
+    }
+
+    if (strcmp(cmd, "clock") == 0) {
+        bool open = args.get("open", buf, sizeof(buf))
+                        ? (atoi(buf) != 0)
+                        : !clockWeather_.isActive();
+        if (open) {
+            if (WiFi.status() != WL_CONNECTED) {
+                httpCode = 400;
+                replyMsg = "connect to home Wi-Fi first";
+                return;
+            }
+            games_.exitToFace();
+            clockWeather_.enter(millis());
+        } else {
+            clockWeather_.exit();
+        }
+        return;
+    }
+
+    if (strcmp(cmd, "identity") == 0) {
+        if (args.get("botName", buf, sizeof(buf))) {
+            String bn = String(buf);
+            bn.trim();
+            if (bn.length() == 0) bn = "MOCHI";
+            sanitizeName(bn, botName_, sizeof(botName_));
+            if (botName_[0] == '\0') snprintf(botName_, sizeof(botName_), "MOCHI");
+        }
+        if (args.get("userName", buf, sizeof(buf))) {
+            String un = String(buf);
+            un.trim();
+            sanitizeName(un, userName_, sizeof(userName_));
+        }
+        prefs_.putString("botName", botName_);
+        prefs_.putString("userName", userName_);
+        if (userName_[0] != '\0') {
+            char greet[BANNER_BUF_SIZE];
+            snprintf(greet, sizeof(greet), "HI %s!", userName_);
+            engine_.showBannerText(greet, 2500);
+        }
+        return;
+    }
+
+    if (strcmp(cmd, "calibrate") == 0) {
+        if (!calibrateAndSaveImu()) {
+            httpCode = 400;
+            replyMsg = "imu not detected";
+        }
+        return;
+    }
+
+    if (strcmp(cmd, "settings") == 0) {
+        if (args.get("contrast", buf, sizeof(buf))) {
+            int c = atoi(buf);
+            if (c < 0) c = 0;
+            if (c > 255) c = 255;
+            setContrastAndSave(static_cast<uint8_t>(c));
+        }
+        if (args.get("flip", buf, sizeof(buf))) {
+            setFlipAndSave(atoi(buf) != 0);
+        }
+        if (args.get("demoMs", buf, sizeof(buf))) {
+            int d = atoi(buf);
+            if (d < 1500) d = 1500;
+            if (d > 15000) d = 15000;
+            engine_.setDemoIntervalMs(static_cast<uint16_t>(d));
+            prefs_.putUShort("demoMs", static_cast<uint16_t>(d));
+        }
+        if (args.get("hungryMin", buf, sizeof(buf))) {
+            int hm = atoi(buf);
+            if (hm < 0) hm = 0;
+            if (hm > 120) hm = 120;
+            engine_.setHungryIntervalMin(static_cast<uint16_t>(hm));
+            prefs_.putUShort("hungryMin", static_cast<uint16_t>(hm));
+        }
+        if (args.get("wifiLowPwr", buf, sizeof(buf))) {
+            wifiLowPwr_ = (atoi(buf) != 0);
+            WiFi.setTxPower(wifiLowPwr_ ? WIFI_POWER_8_5dBm : WIFI_POWER_19_5dBm);
+            prefs_.putBool("wifiLowPwr", wifiLowPwr_);
+        }
+        if (args.get("touchMode", buf, sizeof(buf))) {
+            int tm = atoi(buf);
+            if (tm < 0) tm = 0;
+            if (tm > 2) tm = 2;
+            inputs_.setTouchMode(static_cast<TouchActionMode>(tm));
+            prefs_.putUChar("touchMode", static_cast<uint8_t>(tm));
+        }
+        if (args.get("imuMode", buf, sizeof(buf))) {
+            int im = atoi(buf);
+            if (im < 0) im = 0;
+            if (im > 2) im = 2;
+            setImuModeAndSave(static_cast<ImuMode>(im));
+        }
+        return;
+    }
+
+    httpCode = 404;
+    replyMsg = "unknown cmd";
 }
 
-void WebPortal::handleIdentity() {
-    String bn = server_.hasArg("botName") ? server_.arg("botName") : String(botName_);
-    String un = server_.hasArg("userName") ? server_.arg("userName") : String(userName_);
-    bn.trim();
-    un.trim();
-    if (bn.length() == 0) bn = "MOCHI";
+void WebPortal::initCloudConfig() {
+    cloudEnabled_ = prefs_.getBool("cldOn", false);
+    cloudPort_    = prefs_.getUShort("cldPort", 8883);
+    if (cloudPort_ == 0) cloudPort_ = 8883;
 
-    sanitizeName(bn, botName_, sizeof(botName_));
-    if (botName_[0] == '\0') snprintf(botName_, sizeof(botName_), "MOCHI");
-    sanitizeName(un, userName_, sizeof(userName_));
+    String host = prefs_.getString("cldHost", "");
+    host.trim();
+    sanitizeName(host, cloudHost_, sizeof(cloudHost_));
 
-    prefs_.putString("botName", botName_);
-    prefs_.putString("userName", userName_);
+    String usr = prefs_.getString("cldUser", "");
+    usr.trim();
+    sanitizeName(usr, cloudUser_, sizeof(cloudUser_));
 
-    if (userName_[0] != '\0') {
-        char greet[BANNER_BUF_SIZE];
-        snprintf(greet, sizeof(greet), "HI %s!", userName_);
-        engine_.showBannerText(greet, 2500);
+    String pwd = prefs_.getString("cldPass", "");
+    size_t pLen = pwd.length();
+    if (pLen >= sizeof(cloudPass_)) pLen = sizeof(cloudPass_) - 1;
+    memcpy(cloudPass_, pwd.c_str(), pLen);
+    cloudPass_[pLen] = '\0';
+
+    String did = prefs_.getString("cldId", "");
+    did.trim();
+    sanitizeToken(did, deviceId_, sizeof(deviceId_));
+    if (deviceId_[0] == '\0') {
+        uint64_t mac = ESP.getEfuseMac();
+        snprintf(
+            deviceId_,
+            sizeof(deviceId_),
+            "qbit-%02x%02x%02x",
+            static_cast<unsigned>((mac >> 24) & 0xFFU),
+            static_cast<unsigned>((mac >> 32) & 0xFFU),
+            static_cast<unsigned>((mac >> 40) & 0xFFU)
+        );
     }
-    server_.send(200, "text/plain", "ok");
+
+    rebuildCloudTopics();
 }
 
-void WebPortal::handleCalibrate() {
-    if (calibrateAndSaveImu()) {
-        server_.send(200, "text/plain", "ok");
+void WebPortal::rebuildCloudTopics() {
+    snprintf(topicCmd_, sizeof(topicCmd_), "qbit/%s/cmd", deviceId_);
+    snprintf(topicStatus_, sizeof(topicStatus_), "qbit/%s/status", deviceId_);
+    snprintf(topicOnline_, sizeof(topicOnline_), "qbit/%s/online", deviceId_);
+}
+
+void WebPortal::publishCloudStatus(uint32_t nowMs) {
+    if (!mqttClient_.connected()) return;
+    char json[1088];
+    buildStatusJson(json, sizeof(json));
+    mqttClient_.publish(topicStatus_, json, true);
+    lastCloudStatusMs_ = nowMs;
+    cloudStatusDirty_  = false;
+}
+
+void WebPortal::handleCloudMessage(char* topic, uint8_t* payload, unsigned int length) {
+    (void)topic;
+    if (!payload || length == 0 || length > 2250) return;
+
+    const char* raw = reinterpret_cast<const char*>(payload);
+    size_t len = static_cast<size_t>(length);
+    while (len > 0 && (raw[len - 1] == '\r' || raw[len - 1] == '\n' || raw[len - 1] == ' ')) {
+        --len;
+    }
+    if (len == 0) return;
+
+    size_t qPos = 0;
+    while (qPos < len && raw[qPos] != '?') ++qPos;
+
+    char cmd[18];
+    size_t cmdLen = (qPos < sizeof(cmd) - 1) ? qPos : (sizeof(cmd) - 1);
+    memcpy(cmd, raw, cmdLen);
+    cmd[cmdLen] = '\0';
+
+    const char* query = (qPos < len) ? (raw + qPos + 1) : nullptr;
+    size_t qLen       = (qPos < len) ? (len - qPos - 1) : 0;
+
+    ArgView args{nullptr, query, qLen};
+    int code = 200;
+    const char* msg = "ok";
+    executeCommand(cmd, args, code, msg);
+
+    markClientActive(millis());
+    if (code == 200) {
+        cloudStatusDirty_ = true;
+    }
+}
+
+void WebPortal::updateCloud(uint32_t nowMs) {
+    if (!cloudEnabled_ || cloudHost_[0] == '\0') {
+        if (mqttClient_.connected()) {
+            mqttClient_.publish(topicOnline_, "0", true);
+            mqttClient_.disconnect();
+        }
+        return;
+    }
+
+    if (mqttClient_.connected()) {
+        mqttClient_.loop();
+        if ((cloudStatusDirty_ && (nowMs - lastCloudStatusMs_ >= 250UL)) ||
+            (nowMs - lastCloudStatusMs_ >= 15000UL)) {
+            publishCloudStatus(nowMs);
+        }
+        return;
+    }
+
+    if (static_cast<int32_t>(nowMs - nextCloudRetryMs_) < 0) {
+        return;
+    }
+
+    tlsClient_.setInsecure();
+    tlsClient_.setHandshakeTimeout(5);
+    tlsClient_.setTimeout(4);
+
+    mqttClient_.setServer(cloudHost_, cloudPort_);
+    mqttClient_.setKeepAlive(45);
+    mqttClient_.setSocketTimeout(4);
+
+    char clientId[40];
+    snprintf(
+        clientId,
+        sizeof(clientId),
+        "%s-%04x",
+        deviceId_,
+        static_cast<unsigned>(nowMs & 0xFFFFU)
+    );
+    const char* u = (cloudUser_[0] != '\0') ? cloudUser_ : nullptr;
+    const char* p = (cloudPass_[0] != '\0') ? cloudPass_ : nullptr;
+
+    if (mqttClient_.connect(clientId, u, p, topicOnline_, 0, true, "0")) {
+        cloudRetryDelayMs_ = 5000UL;
+        mqttClient_.publish(topicOnline_, "1", true);
+        mqttClient_.subscribe(topicCmd_);
+        publishCloudStatus(nowMs);
+        Serial.printf("Cloud MQTT connected (%s:%u id=%s)\n",
+                      cloudHost_,
+                      static_cast<unsigned>(cloudPort_),
+                      deviceId_);
     } else {
-        server_.send(400, "text/plain", "imu not detected");
+        Serial.printf("Cloud MQTT connect failed (rc=%d), retry in %lus\n",
+                      mqttClient_.state(),
+                      static_cast<unsigned long>(cloudRetryDelayMs_ / 1000UL));
+        nextCloudRetryMs_ = nowMs + cloudRetryDelayMs_;
+        if (cloudRetryDelayMs_ < 60000UL) {
+            cloudRetryDelayMs_ *= 2UL;
+            if (cloudRetryDelayMs_ > 60000UL) cloudRetryDelayMs_ = 60000UL;
+        }
     }
 }
 
-void WebPortal::handleSettings() {
-    if (server_.hasArg("contrast")) {
-        int c = server_.arg("contrast").toInt();
-        if (c < 0) c = 0;
-        if (c > 255) c = 255;
-        setContrastAndSave(static_cast<uint8_t>(c));
+void WebPortal::handleCloudGet() {
+    char json[320];
+    snprintf(
+        json,
+        sizeof(json),
+        "{\"enabled\":%s,\"connected\":%s,\"host\":\"%s\",\"port\":%u,"
+        "\"user\":\"%s\",\"hasPass\":%s,\"deviceId\":\"%s\"}",
+        cloudEnabled_ ? "true" : "false",
+        mqttClient_.connected() ? "true" : "false",
+        cloudHost_,
+        static_cast<unsigned>(cloudPort_),
+        cloudUser_,
+        (cloudPass_[0] != '\0') ? "true" : "false",
+        deviceId_
+    );
+    server_.send(200, "application/json", json);
+}
+
+void WebPortal::handleCloudSave() {
+    if (server_.hasArg("enabled")) {
+        cloudEnabled_ = (server_.arg("enabled").toInt() != 0);
+        prefs_.putBool("cldOn", cloudEnabled_);
     }
-    if (server_.hasArg("flip")) {
-        setFlipAndSave(server_.arg("flip").toInt() != 0);
+    if (server_.hasArg("host")) {
+        String h = server_.arg("host");
+        h.trim();
+        sanitizeName(h, cloudHost_, sizeof(cloudHost_));
+        prefs_.putString("cldHost", cloudHost_);
     }
-    if (server_.hasArg("demoMs")) {
-        int d = server_.arg("demoMs").toInt();
-        if (d < 1500) d = 1500;
-        if (d > 15000) d = 15000;
-        engine_.setDemoIntervalMs(static_cast<uint16_t>(d));
-        prefs_.putUShort("demoMs", static_cast<uint16_t>(d));
+    if (server_.hasArg("port")) {
+        long p = server_.arg("port").toInt();
+        if (p < 1 || p > 65535) p = 8883;
+        cloudPort_ = static_cast<uint16_t>(p);
+        prefs_.putUShort("cldPort", cloudPort_);
     }
-    if (server_.hasArg("hungryMin")) {
-        int hm = server_.arg("hungryMin").toInt();
-        if (hm < 0) hm = 0;
-        if (hm > 120) hm = 120;
-        engine_.setHungryIntervalMin(static_cast<uint16_t>(hm));
-        prefs_.putUShort("hungryMin", static_cast<uint16_t>(hm));
+    if (server_.hasArg("user")) {
+        String u = server_.arg("user");
+        u.trim();
+        sanitizeName(u, cloudUser_, sizeof(cloudUser_));
+        prefs_.putString("cldUser", cloudUser_);
     }
-    if (server_.hasArg("wifiLowPwr")) {
-        wifiLowPwr_ = (server_.arg("wifiLowPwr").toInt() != 0);
-        WiFi.setTxPower(wifiLowPwr_ ? WIFI_POWER_8_5dBm : WIFI_POWER_19_5dBm);
-        prefs_.putBool("wifiLowPwr", wifiLowPwr_);
+    if (server_.hasArg("clearPass") && server_.arg("clearPass") == "1") {
+        cloudPass_[0] = '\0';
+        prefs_.putString("cldPass", "");
+    } else if (server_.hasArg("pass")) {
+        String pw = server_.arg("pass");
+        if (pw.length() > 0) {
+            size_t pLen = pw.length();
+            if (pLen >= sizeof(cloudPass_)) pLen = sizeof(cloudPass_) - 1;
+            memcpy(cloudPass_, pw.c_str(), pLen);
+            cloudPass_[pLen] = '\0';
+            prefs_.putString("cldPass", cloudPass_);
+        }
     }
-    if (server_.hasArg("touchMode")) {
-        int tm = server_.arg("touchMode").toInt();
-        if (tm < 0) tm = 0;
-        if (tm > 2) tm = 2;
-        inputs_.setTouchMode(static_cast<TouchActionMode>(tm));
-        prefs_.putUChar("touchMode", static_cast<uint8_t>(tm));
+    if (server_.hasArg("deviceId")) {
+        String did = server_.arg("deviceId");
+        did.trim();
+        char tmpId[28];
+        sanitizeToken(did, tmpId, sizeof(tmpId));
+        if (tmpId[0] != '\0') {
+            memcpy(deviceId_, tmpId, sizeof(deviceId_));
+            prefs_.putString("cldId", deviceId_);
+            rebuildCloudTopics();
+        }
     }
-    if (server_.hasArg("imuMode")) {
-        int im = server_.arg("imuMode").toInt();
-        if (im < 0) im = 0;
-        if (im > 2) im = 2;
-        setImuModeAndSave(static_cast<ImuMode>(im));
+
+    if (mqttClient_.connected()) {
+        mqttClient_.publish(topicOnline_, "0", true);
+        mqttClient_.disconnect();
     }
+    nextCloudRetryMs_  = millis() + 400UL;
+    cloudRetryDelayMs_ = 5000UL;
     server_.send(200, "text/plain", "ok");
 }
 
@@ -950,6 +1359,7 @@ void WebPortal::handleWifiDelete() {
 }
 
 void WebPortal::handleOtaComplete() {
+    otaActive_ = false;
     bool ok = !otaFailed_ && !Update.hasError();
     server_.sendHeader("Connection", "close");
     if (ok) {
@@ -965,10 +1375,14 @@ void WebPortal::handleOtaComplete() {
 void WebPortal::handleOtaUpload() {
     HTTPUpload& upload = server_.upload();
     if (upload.status == UPLOAD_FILE_START) {
+        otaActive_    = true;
         otaFailed_    = false;
         otaWritten_   = 0;
         otaLastPct_   = 255;
         otaTotalSize_ = server_.clientContentLength();
+        if (mqttClient_.connected()) {
+            mqttClient_.disconnect();
+        }
         Serial.printf("Web OTA Start: %s (content-len: %u)\n",
                       upload.filename.c_str(),
                       static_cast<unsigned>(otaTotalSize_));
@@ -995,6 +1409,7 @@ void WebPortal::handleOtaUpload() {
             }
         }
     } else if (upload.status == UPLOAD_FILE_END && !otaFailed_) {
+        otaActive_ = false;
         if (Update.end(true)) {
             Serial.printf("Web OTA Success: %u bytes\n", static_cast<unsigned>(otaWritten_));
         } else {
@@ -1002,6 +1417,7 @@ void WebPortal::handleOtaUpload() {
             Update.printError(Serial);
         }
     } else if (upload.status == UPLOAD_FILE_ABORTED) {
+        otaActive_ = false;
         otaFailed_ = true;
         Update.abort();
     }

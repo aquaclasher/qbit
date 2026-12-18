@@ -18,16 +18,20 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.mochi.companion.data.AppPrefs
+import com.mochi.companion.data.CloudConfig
 import com.mochi.companion.data.DiscoveredDevice
 import com.mochi.companion.data.GitHubUpdater
 import com.mochi.companion.data.MochiClient
+import com.mochi.companion.data.MochiCloudClient
 import com.mochi.companion.data.MochiDiscovery
 import com.mochi.companion.data.MochiStatus
 import com.mochi.companion.data.OledTint
 import com.mochi.companion.data.ReleaseInfo
+import com.mochi.companion.data.TransportMode
 import com.mochi.companion.data.VaultItem
 import com.mochi.companion.data.VaultItemType
 import com.mochi.companion.data.VaultStorage
+import com.mochi.companion.data.parseMochiStatusJson
 import com.mochi.companion.imaging.ConvertParams
 import com.mochi.companion.imaging.ImagePreset
 import com.mochi.companion.imaging.MediaFrameExtractor
@@ -40,6 +44,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.net.URLEncoder
+import java.util.Locale
 
 class MochiViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = AppPrefs(app)
@@ -52,7 +58,19 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var savedHosts by mutableStateOf(prefs.getSavedHosts())
         private set
+    var transportMode by mutableStateOf(TransportMode.OFFLINE)
+        private set
     var connected by mutableStateOf(false)
+        private set
+    var cloudConfig by mutableStateOf(prefs.cloudConfig)
+        private set
+    var cloudBrokerConnected by mutableStateOf(false)
+        private set
+    var cloudBotOnline by mutableStateOf(false)
+        private set
+    var cloudStateLabel by mutableStateOf(
+        if (prefs.cloudConfig.enabled) "Ready" else "Disabled"
+    )
         private set
     var status by mutableStateOf(MochiStatus())
         private set
@@ -182,14 +200,104 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
     private var reprocessJob: Job? = null
     private var streamPreviewJob: Job? = null
     private var consecutivePollFailures = 0
+    private var lanOnline = false
+    private var cloudPulledFromLan = false
     private var isAppForeground = true
     private var lastGazeSentMs = 0L
 
+    private val cloudClient = MochiCloudClient(
+        onBrokerStateChanged = { brokerOk, detail ->
+            cloudBrokerConnected = brokerOk
+            cloudStateLabel = if (brokerOk && cloudBotOnline) "Online via Cloud" else detail
+            updateTransportSelection()
+        },
+        onBotOnlineChanged = { botOnline ->
+            cloudBotOnline = botOnline
+            cloudStateLabel = when {
+                !cloudBrokerConnected -> cloudStateLabel
+                botOnline -> "Online via Cloud"
+                else -> "Broker OK • Bot Offline"
+            }
+            updateTransportSelection()
+        },
+        onStatusJson = { json ->
+            runCatching { parseMochiStatusJson(json) }.onSuccess { st ->
+                status = st
+                updateTransportSelection()
+            }
+        }
+    )
+
     init {
+        ensureCloudRunning()
         startStatusPolling()
         startPreviewTicker()
         if (autoCheckUpdates && githubRepo.isNotBlank()) {
             checkForUpdates(silent = true)
+        }
+    }
+
+    private fun updateTransportSelection() {
+        val next = when {
+            cloudConfig.enabled && cloudConfig.forceCloud ->
+                if (cloudBrokerConnected && cloudBotOnline) TransportMode.CLOUD else TransportMode.OFFLINE
+            lanOnline -> TransportMode.LAN
+            cloudConfig.enabled && cloudBrokerConnected && cloudBotOnline -> TransportMode.CLOUD
+            else -> TransportMode.OFFLINE
+        }
+        transportMode = next
+        connected = (next != TransportMode.OFFLINE)
+    }
+
+    private fun ensureCloudRunning() {
+        val cfg = cloudConfig
+        if (!isAppForeground || !cfg.enabled || cfg.host.isBlank() || cfg.deviceId.isBlank()) {
+            val why = when {
+                !cfg.enabled -> "Disabled"
+                !isAppForeground -> "Paused in background"
+                else -> "Set Broker Host & Device ID"
+            }
+            cloudClient.disconnect(why)
+            return
+        }
+        if (cfg.forceCloud || !lanOnline) {
+            cloudClient.connect(cfg, viewModelScope)
+        } else if (cloudClient.isBrokerConnected) {
+            cloudClient.disconnect("Idle (On Local Wi-Fi)")
+        }
+    }
+
+    private fun syncDeviceIdFromLan(st: MochiStatus) {
+        if (st.deviceId.isNotBlank() && cloudConfig.deviceId.isBlank()) {
+            val updated = cloudConfig.copy(deviceId = st.deviceId)
+            cloudConfig = updated
+            prefs.cloudConfig = updated
+        }
+    }
+
+    private fun syncCloudFromLanIfEmpty() {
+        if (cloudPulledFromLan) return
+        cloudPulledFromLan = true
+        viewModelScope.launch {
+            client.fetchCloudConfig(host).onSuccess { remote ->
+                val cur = cloudConfig
+                if (cur.host.isBlank() && remote.host.isNotBlank()) {
+                    val merged = cur.copy(
+                        enabled = remote.enabled || cur.enabled,
+                        host = remote.host,
+                        port = remote.port,
+                        username = remote.username.ifBlank { cur.username },
+                        deviceId = remote.deviceId.ifBlank { cur.deviceId }
+                    )
+                    cloudConfig = merged
+                    prefs.cloudConfig = merged
+                    ensureCloudRunning()
+                } else if (cur.deviceId.isBlank() && remote.deviceId.isNotBlank()) {
+                    val merged = cur.copy(deviceId = remote.deviceId)
+                    cloudConfig = merged
+                    prefs.cloudConfig = merged
+                }
+            }
         }
     }
 
@@ -199,14 +307,22 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
         if (!foreground) {
             stopStreaming()
             if (phoneTiltEnabled) phoneTiltController.stop()
+            cloudClient.disconnect("Paused in background")
         } else if (!wasForeground) {
             if (phoneTiltEnabled) phoneTiltController.start()
-            viewModelScope.launch {
-                val res = client.fetchStatus(host)
-                if (res.isSuccess) {
-                    consecutivePollFailures = 0
-                    status = res.getOrThrow()
-                    connected = true
+            ensureCloudRunning()
+            if (!(cloudConfig.enabled && cloudConfig.forceCloud)) {
+                viewModelScope.launch {
+                    val res = client.fetchStatus(host)
+                    if (!isAppForeground) return@launch
+                    if (res.isSuccess) {
+                        consecutivePollFailures = 0
+                        lanOnline = true
+                        val st = res.getOrThrow()
+                        status = st
+                        syncDeviceIdFromLan(st)
+                        updateTransportSelection()
+                    }
                 }
             }
         }
@@ -219,22 +335,46 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
                     delay(1000L)
                     continue
                 }
+                if (cloudConfig.enabled && cloudConfig.forceCloud) {
+                    lanOnline = false
+                    ensureCloudRunning()
+                    updateTransportSelection()
+                    delay(2000L)
+                    continue
+                }
                 val res = client.fetchStatus(host)
+                if (!isAppForeground) continue
                 if (res.isSuccess) {
-                    val wasConnected = connected
+                    val wasLan = lanOnline
                     consecutivePollFailures = 0
+                    lanOnline = true
                     recordHttpPoll(true)
-                    status = res.getOrThrow()
-                    connected = true
-                    if (!wasConnected) refreshWifiList()
+                    val st = res.getOrThrow()
+                    status = st
+                    syncDeviceIdFromLan(st)
+                    updateTransportSelection()
+                    if (!wasLan) {
+                        refreshWifiList()
+                        syncCloudFromLanIfEmpty()
+                    }
+                    ensureCloudRunning()
                 } else {
-                    recordHttpPoll(false)
+                    if (transportMode != TransportMode.CLOUD) {
+                        recordHttpPoll(false)
+                    }
                     consecutivePollFailures++
-                    if (consecutivePollFailures >= 3) {
-                        connected = false
+                    if (consecutivePollFailures >= 2) {
+                        lanOnline = false
+                        ensureCloudRunning()
+                        updateTransportSelection()
                     }
                 }
-                delay(if (isStreaming) 4000L else 1500L)
+                val waitMs = when {
+                    transportMode == TransportMode.CLOUD -> 12000L
+                    isStreaming -> 4500L
+                    else -> 3000L
+                }
+                delay(waitMs)
             }
         }
     }
@@ -294,6 +434,7 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
         savedHosts = prefs.getSavedHosts()
         client.invalidateUdpHostCache()
         consecutivePollFailures = 0
+        lanOnline = false
         httpPollHistory.clear()
         httpSampleCount = 0
         httpFailedCount = 0
@@ -306,12 +447,20 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
             val res = client.fetchStatus(host)
             if (res.isSuccess) {
                 consecutivePollFailures = 0
-                status = res.getOrThrow()
-                connected = true
+                lanOnline = true
+                val st = res.getOrThrow()
+                status = st
+                syncDeviceIdFromLan(st)
+                updateTransportSelection()
+                ensureCloudRunning()
             } else {
-                consecutivePollFailures = 3
-                connected = false
-                showToast("Offline: could not reach $host")
+                consecutivePollFailures = 2
+                lanOnline = false
+                ensureCloudRunning()
+                updateTransportSelection()
+                if (transportMode != TransportMode.CLOUD) {
+                    showToast("Offline: could not reach $host")
+                }
             }
         }
     }
@@ -428,6 +577,18 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
 
     fun sendGaze(x: Float, y: Float, force: Boolean = false) {
         val now = System.currentTimeMillis()
+        if (transportMode == TransportMode.CLOUD) {
+            if (!force && now - lastGazeSentMs < 160L) return
+            lastGazeSentMs = now
+            lastControlX = x
+            lastControlY = y
+            val sx = "%.2f".format(Locale.US, x)
+            val sy = "%.2f".format(Locale.US, y)
+            viewModelScope.launch {
+                cloudClient.publishCommand("gaze?x=$sx&y=$sy")
+            }
+            return
+        }
         if (!force && now - lastGazeSentMs < 33L) return
         lastGazeSentMs = now
         lastControlX = x
@@ -441,7 +602,7 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
                 client.postForm(
                     host,
                     "/api/gaze",
-                    mapOf("x" to "%.2f".format(x), "y" to "%.2f".format(y))
+                    mapOf("x" to "%.2f".format(Locale.US, x), "y" to "%.2f".format(Locale.US, y))
                 )
             }
         }
@@ -450,6 +611,12 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
     fun centerGaze() {
         lastControlX = 0f
         lastControlY = 0f
+        if (transportMode == TransportMode.CLOUD) {
+            viewModelScope.launch {
+                cloudClient.publishCommand("gaze?center=1")
+            }
+            return
+        }
         val udpPort = status.udpPort.takeIf { it > 0 } ?: 4210
         if (GitHubUpdater.isAtLeastSemver(status.fw, "2.8.1")) {
             viewModelScope.launch {
@@ -461,6 +628,10 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun joyTap() {
+        if (transportMode == TransportMode.CLOUD) {
+            if (status.modeId in 2..7) gameCmd("tap") else doAction("tap")
+            return
+        }
         val udpPort = status.udpPort.takeIf { it > 0 } ?: 4210
         if (GitHubUpdater.isAtLeastSemver(status.fw, "2.8.1")) {
             viewModelScope.launch {
@@ -521,6 +692,10 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun addWifiNetwork(ssid: String, pass: String, reboot: Boolean) {
+        if (transportMode == TransportMode.CLOUD) {
+            showToast("Wi-Fi setup requires local Wi-Fi (LAN)")
+            return
+        }
         val clean = ssid.trim()
         if (clean.isEmpty()) {
             showToast("Enter Wi-Fi SSID")
@@ -538,6 +713,10 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun deleteWifiNetwork(index: Int) {
+        if (transportMode == TransportMode.CLOUD) {
+            showToast("Wi-Fi setup requires local Wi-Fi (LAN)")
+            return
+        }
         viewModelScope.launch {
             val res = client.deleteWifi(host, index)
             if (res.isSuccess) {
@@ -551,17 +730,96 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
 
     fun saveWifi(ssid: String, pass: String) = addWifiNetwork(ssid, pass, reboot = true)
 
-    fun resetWifi() = firePost("/api/wifi/reset", emptyMap(), "Reset to MochiBot-Setup AP")
+    fun resetWifi() {
+        if (transportMode == TransportMode.CLOUD) {
+            showToast("Wi-Fi reset requires local Wi-Fi (LAN)")
+            return
+        }
+        firePost("/api/wifi/reset", emptyMap(), "Reset to MochiBot-Setup AP")
+    }
+
+    fun saveCloudConfigOnPhone(rawCfg: CloudConfig) {
+        val cleaned = rawCfg.copy(
+            host = rawCfg.host.trim(),
+            port = rawCfg.port.coerceIn(1, 65535),
+            username = rawCfg.username.trim(),
+            deviceId = rawCfg.deviceId.trim().ifBlank { status.deviceId }
+        )
+        cloudConfig = cleaned
+        prefs.cloudConfig = cleaned
+        if (!cleaned.forceCloud) {
+            consecutivePollFailures = 0
+        } else {
+            lanOnline = false
+        }
+        ensureCloudRunning()
+        updateTransportSelection()
+        showToast("Cloud settings saved on phone")
+    }
+
+    fun syncCloudConfigToMochi(rawCfg: CloudConfig) {
+        val cleaned = rawCfg.copy(
+            host = rawCfg.host.trim(),
+            port = rawCfg.port.coerceIn(1, 65535),
+            username = rawCfg.username.trim(),
+            deviceId = rawCfg.deviceId.trim().ifBlank { status.deviceId }
+        )
+        cloudConfig = cleaned
+        prefs.cloudConfig = cleaned
+        if (transportMode != TransportMode.LAN) {
+            showToast("Saved on phone — connect on local Wi-Fi to sync to Mochi")
+            ensureCloudRunning()
+            updateTransportSelection()
+            return
+        }
+        viewModelScope.launch {
+            val res = client.saveCloudConfig(host, cleaned)
+            if (res.isSuccess) {
+                showToast("Synced Cloud settings to Mochi!")
+                delay(400L)
+                client.fetchStatus(host).onSuccess { st ->
+                    status = st
+                    syncDeviceIdFromLan(st)
+                }
+                ensureCloudRunning()
+                updateTransportSelection()
+            } else {
+                showToast(res.exceptionOrNull()?.message ?: "Failed to sync Cloud settings")
+            }
+        }
+    }
+
+    private fun encodeCloudCmd(path: String, params: Map<String, String>): String {
+        val cmd = path.removePrefix("/api/").trim('/')
+        if (params.isEmpty()) return cmd
+        val query = params.entries.joinToString("&") { (k, v) ->
+            "$k=${URLEncoder.encode(v, "UTF-8")}"
+        }
+        return "$cmd?$query"
+    }
 
     private fun firePost(path: String, params: Map<String, String>, okToast: String? = null) {
         viewModelScope.launch {
+            if (transportMode == TransportMode.CLOUD) {
+                val ok = cloudClient.publishCommand(encodeCloudCmd(path, params))
+                if (ok) {
+                    if (okToast != null) showToast(okToast)
+                } else {
+                    showToast("Cloud command failed")
+                }
+                return@launch
+            }
             val res = client.postForm(host, path, params)
             if (res.isSuccess) {
                 if (okToast != null) showToast(okToast)
-                client.fetchStatus(host).onSuccess {
-                    consecutivePollFailures = 0
-                    status = it
-                    connected = true
+                if (!isStreaming) {
+                    client.fetchStatus(host).onSuccess { st ->
+                        consecutivePollFailures = 0
+                        lanOnline = true
+                        status = st
+                        syncDeviceIdFromLan(st)
+                        updateTransportSelection()
+                    }
                 }
             } else {
                 showToast(res.exceptionOrNull()?.message ?: "Request failed")
@@ -702,6 +960,12 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
     fun sendStudioFrameToMochi() {
         stopStreaming()
         viewModelScope.launch {
+            if (transportMode == TransportMode.CLOUD) {
+                val ok = cloudClient.publishCommand("bitmap?hex=${MochiClient.frameToHex(currentFrame)}")
+                if (ok) showToast("Shown on OLED (Cloud)!")
+                else showToast("Cloud send failed")
+                return@launch
+            }
             val res = client.sendBitmapXbm(host, currentFrame)
             if (res.isSuccess) showToast("Shown on OLED!")
             else showToast(res.exceptionOrNull()?.message ?: "Failed to send")
@@ -710,10 +974,7 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearMochiOled() {
         stopStreaming()
-        viewModelScope.launch {
-            client.clearBitmap(host)
-            showToast("Returned to Face")
-        }
+        firePost("/api/bitmap", mapOf("clear" to "1"), "Returned to Face")
     }
 
     fun saveStudioStickerToVault(name: String) {
@@ -859,8 +1120,11 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
             showToast("Pick a Video/GIF or Clip first")
             return
         }
-        if (!connected) {
-            showToast("Connect to Mochi over Wi-Fi to stream")
+        if (transportMode != TransportMode.LAN) {
+            showToast(
+                if (transportMode == TransportMode.CLOUD) "Video streaming requires local Wi-Fi (LAN)"
+                else "Connect to Mochi over Wi-Fi to stream"
+            )
             return
         }
         streamJob?.cancel()
@@ -1142,8 +1406,8 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
             showToast("No .bin asset in ${info.tagName}")
             return
         }
-        if (!connected) {
-            showToast("Connect to Mochi before flashing OTA")
+        if (transportMode != TransportMode.LAN) {
+            showToast("ESP32 OTA requires local Wi-Fi (LAN)")
             return
         }
         viewModelScope.launch {
@@ -1175,8 +1439,8 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun flashLocalFirmwareOta(uri: Uri) {
-        if (!connected) {
-            showToast("Connect to Mochi before flashing OTA")
+        if (transportMode != TransportMode.LAN) {
+            showToast("ESP32 OTA requires local Wi-Fi (LAN)")
             return
         }
         viewModelScope.launch {
@@ -1211,6 +1475,7 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         super.onCleared()
         phoneTiltController.stop()
+        cloudClient.disconnect()
         stopStreaming()
         previewTickJob?.cancel()
         streamPreviewJob?.cancel()
