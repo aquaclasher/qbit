@@ -7,7 +7,9 @@ import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import android.view.InputDevice
 import androidx.documentfile.provider.DocumentFile
+import com.mochi.companion.data.PhoneTiltController
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -97,6 +99,26 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
     var activeWifiSsid by mutableStateOf("")
         private set
 
+    // Phone IMU Tilt & Gamepad controller state
+    private val phoneTiltController = PhoneTiltController(app) { x, y -> onPhoneTiltSample(x, y) }
+    var phoneTiltEnabled by mutableStateOf(false)
+        private set
+    var phoneTiltSensitivity by mutableFloatStateOf(1.15f)
+        private set
+    var phoneTiltX by mutableFloatStateOf(0f)
+        private set
+    var phoneTiltY by mutableFloatStateOf(0f)
+        private set
+    val phoneTiltAvailable: Boolean get() = phoneTiltController.isAvailable
+
+    var gamepadEnabled by mutableStateOf(false)
+        private set
+    var connectedGamepadName by mutableStateOf<String?>(null)
+        private set
+
+    private var lastControlX = 0f
+    private var lastControlY = 0f
+
     // Video / GIF Streamer & Vault state
     private var sourceVideoFrames: List<Bitmap> = emptyList()
     private var vaultClipFrames: List<ByteArray> = emptyList()
@@ -176,7 +198,9 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
         isAppForeground = foreground
         if (!foreground) {
             stopStreaming()
+            if (phoneTiltEnabled) phoneTiltController.stop()
         } else if (!wasForeground) {
+            if (phoneTiltEnabled) phoneTiltController.start()
             viewModelScope.launch {
                 val res = client.fetchStatus(host)
                 if (res.isSuccess) {
@@ -339,23 +363,110 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
 
     fun doAction(type: String) = firePost("/api/action", mapOf("type" to type))
 
-    fun sendGaze(x: Float, y: Float, force: Boolean = false) {
-        val now = System.currentTimeMillis()
-        if (!force && now - lastGazeSentMs < 65L) return
-        lastGazeSentMs = now
-        viewModelScope.launch {
-            client.postForm(
-                host,
-                "/api/gaze",
-                mapOf("x" to "%.2f".format(x), "y" to "%.2f".format(y))
-            )
+    private fun onPhoneTiltSample(x: Float, y: Float) {
+        phoneTiltX = x
+        phoneTiltY = y
+        sendGaze(x, y, force = true)
+    }
+
+    fun togglePhoneTilt(enabled: Boolean) {
+        if (enabled && !phoneTiltAvailable) {
+            showToast("Phone accelerometer/gravity sensor unavailable")
+            return
+        }
+        phoneTiltEnabled = enabled
+        if (enabled) {
+            phoneTiltController.setSensitivity(phoneTiltSensitivity)
+            phoneTiltController.start()
+            showToast("Phone Tilt ON — current angle is neutral")
+        } else {
+            phoneTiltController.stop()
+            phoneTiltX = 0f
+            phoneTiltY = 0f
+            centerGaze()
         }
     }
 
-    fun centerGaze() = firePost("/api/gaze", mapOf("center" to "1"))
+    fun recenterPhoneTilt() {
+        phoneTiltController.recenter()
+        phoneTiltX = 0f
+        phoneTiltY = 0f
+        centerGaze()
+        showToast("Phone tilt zeroed")
+    }
+
+    fun updatePhoneTiltSensitivity(value: Float) {
+        phoneTiltSensitivity = value.coerceIn(0.5f, 2.0f)
+        phoneTiltController.setSensitivity(phoneTiltSensitivity)
+    }
+
+    fun toggleGamepad(enabled: Boolean) {
+        gamepadEnabled = enabled
+        refreshConnectedGamepad()
+        if (!enabled) centerGaze()
+    }
+
+    fun refreshConnectedGamepad() {
+        var foundName: String? = null
+        for (id in InputDevice.getDeviceIds()) {
+            val dev = InputDevice.getDevice(id) ?: continue
+            val src = dev.sources
+            val isPad = (src and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
+                (src and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+            if (isPad && !dev.isVirtual) {
+                foundName = dev.name
+                break
+            }
+        }
+        connectedGamepadName = foundName
+    }
+
+    fun onGamepadStick(x: Float, y: Float, force: Boolean = false) {
+        if (!gamepadEnabled) return
+        sendGaze(x, y, force = force)
+    }
+
+    fun sendGaze(x: Float, y: Float, force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastGazeSentMs < 33L) return
+        lastGazeSentMs = now
+        lastControlX = x
+        lastControlY = y
+        val udpPort = status.udpPort.takeIf { it > 0 } ?: 4210
+        val useUdpCtrl = GitHubUpdater.isAtLeastSemver(status.fw, "2.8.1")
+        viewModelScope.launch {
+            if (useUdpCtrl) {
+                client.sendUdpControl(host, udpPort, x, y)
+            } else {
+                client.postForm(
+                    host,
+                    "/api/gaze",
+                    mapOf("x" to "%.2f".format(x), "y" to "%.2f".format(y))
+                )
+            }
+        }
+    }
+
+    fun centerGaze() {
+        lastControlX = 0f
+        lastControlY = 0f
+        val udpPort = status.udpPort.takeIf { it > 0 } ?: 4210
+        if (GitHubUpdater.isAtLeastSemver(status.fw, "2.8.1")) {
+            viewModelScope.launch {
+                client.sendUdpControl(host, udpPort, 0f, 0f, center = true)
+            }
+        } else {
+            firePost("/api/gaze", mapOf("center" to "1"))
+        }
+    }
 
     fun joyTap() {
-        if (status.modeId in 2..7) {
+        val udpPort = status.udpPort.takeIf { it > 0 } ?: 4210
+        if (GitHubUpdater.isAtLeastSemver(status.fw, "2.8.1")) {
+            viewModelScope.launch {
+                client.sendUdpControl(host, udpPort, lastControlX, lastControlY, tap = true)
+            }
+        } else if (status.modeId in 2..7) {
             gameCmd("tap")
         } else {
             doAction("tap")
@@ -1099,6 +1210,7 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         super.onCleared()
+        phoneTiltController.stop()
         stopStreaming()
         previewTickJob?.cancel()
         streamPreviewJob?.cancel()

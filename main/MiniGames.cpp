@@ -32,6 +32,7 @@ MiniGames::MiniGames()
       hasBitmap_(false),
       streamActive_(false),
       lastStreamMs_(0),
+      extTiltUntilMs_(0),
       tiltX_(0.0f),
       tiltY_(0.0f),
       playerY_(REST_Y_FP),
@@ -103,6 +104,10 @@ void MiniGames::exitToFace() {
     streamBuffering_ = false;
     streamSeqInit_   = false;
     streamCount_     = 0;
+    streamHead_      = 0;
+    streamTail_      = 0;
+    extTiltUntilMs_  = 0;
+}
     streamHead_      = 0;
     streamTail_      = 0;
 }
@@ -247,6 +252,15 @@ void MiniGames::setTilt(float x, float y) {
     if (y >  1.0f) y =  1.0f;
     tiltX_ = x;
     tiltY_ = y;
+}
+
+void MiniGames::setExternalTilt(float x, float y, uint32_t nowMs) {
+    setTilt(x, y);
+    extTiltUntilMs_ = nowMs + 600UL;
+}
+
+bool MiniGames::isExternalTiltActive(uint32_t nowMs) const {
+    return extTiltUntilMs_ != 0 && static_cast<int32_t>(nowMs - extTiltUntilMs_) < 0;
 }
 
 void MiniGames::resetJumpRound() {

@@ -31,6 +31,8 @@ public:
     uint8_t  getStreamBufCap() const { return STREAM_RING_CAP; }
 
     void setTilt(float x, float y);
+    void setExternalTilt(float x, float y, uint32_t nowMs);
+    bool isExternalTiltActive(uint32_t nowMs) const;
     void onTap(uint32_t nowMs);
     void updateAndRender(U8G2& display, uint32_t nowMs);
 
@@ -67,6 +69,7 @@ private:
     bool     hasBitmap_;
     bool     streamActive_;
     uint32_t lastStreamMs_;
+    uint32_t extTiltUntilMs_;
     float    tiltX_;
     float    tiltY_;
 

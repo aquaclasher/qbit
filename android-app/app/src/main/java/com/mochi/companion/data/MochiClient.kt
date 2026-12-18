@@ -2,6 +2,7 @@ package com.mochi.companion.data
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
 import okhttp3.FormBody
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
@@ -18,6 +19,7 @@ import java.util.concurrent.TimeUnit
 
 class MochiClient {
     private val http = OkHttpClient.Builder()
+        .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
         .connectTimeout(3500, TimeUnit.MILLISECONDS)
         .readTimeout(5000, TimeUnit.MILLISECONDS)
         .writeTimeout(5000, TimeUnit.MILLISECONDS)
@@ -43,6 +45,7 @@ class MochiClient {
         runCatching {
             val req = Request.Builder()
                 .url("${normalizeBaseUrl(host)}/api/status")
+                .header("Connection", "close")
                 .get()
                 .build()
             http.newCall(req).execute().use { resp ->
@@ -103,6 +106,7 @@ class MochiClient {
                 params.forEach { (k, v) -> form.add(k, v) }
                 val req = Request.Builder()
                     .url("${normalizeBaseUrl(host)}$path")
+                    .header("Connection", "close")
                     .post(form.build())
                     .build()
                 http.newCall(req).execute().use { resp ->
@@ -131,6 +135,7 @@ class MochiClient {
             runCatching {
                 val req = Request.Builder()
                     .url("${normalizeBaseUrl(host)}/api/wifi/list")
+                    .header("Connection", "close")
                     .get()
                     .build()
                 http.newCall(req).execute().use { resp ->
@@ -159,6 +164,35 @@ class MochiClient {
 
     suspend fun deleteWifi(host: String, index: Int): Result<String> =
         postForm(host, "/api/wifi/delete", mapOf("index" to index.toString()))
+
+    suspend fun sendUdpControl(
+        host: String,
+        port: Int,
+        x: Float,
+        y: Float,
+        tap: Boolean = false,
+        center: Boolean = false
+    ): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val addr = resolveHostCached(host) ?: return@runCatching false
+            val ix = (x.coerceIn(-1f, 1f) * 100f).toInt().coerceIn(-100, 100).toByte()
+            val iy = (y.coerceIn(-1f, 1f) * 100f).toInt().coerceIn(-100, 100).toByte()
+            var flags = 0
+            if (tap) flags = flags or 0x01
+            if (center) flags = flags or 0x02
+            val pktBuf = byteArrayOf(
+                'M'.code.toByte(),
+                'C'.code.toByte(),
+                'H'.code.toByte(),
+                'G'.code.toByte(),
+                ix,
+                iy,
+                flags.toByte()
+            )
+            getOrOpenSocket().send(DatagramPacket(pktBuf, pktBuf.size, addr, port))
+            true
+        }.getOrDefault(false)
+    }
 
     suspend fun sendUdpFrame(
         host: String,

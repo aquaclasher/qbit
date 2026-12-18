@@ -402,6 +402,32 @@ void WebPortal::pollUdpStream(uint32_t nowMs) {
             markClientActive(nowMs);
             clockWeather_.exit();
             games_.setStreamFrame(pkt + 4, nowMs);
+        } else if (n == 7 &&
+                   pkt[0] == 'M' && pkt[1] == 'C' && pkt[2] == 'H' && pkt[3] == 'G') {
+            markClientActive(nowMs);
+            engine_.notifyInteraction();
+            int8_t  rawX  = static_cast<int8_t>(pkt[4]);
+            int8_t  rawY  = static_cast<int8_t>(pkt[5]);
+            uint8_t flags = pkt[6];
+            if (flags & 0x02U) {
+                engine_.clearGaze();
+                games_.setExternalTilt(0.0f, 0.0f, nowMs);
+            } else {
+                float fx = static_cast<float>(rawX) / 100.0f;
+                float fy = static_cast<float>(rawY) / 100.0f;
+                if (games_.needsTilt()) {
+                    games_.setExternalTilt(fx, fy, nowMs);
+                } else {
+                    engine_.setGaze(fx, fy);
+                }
+            }
+            if (flags & 0x01U) {
+                if (games_.getMode() != AppMode::FACE && games_.getMode() != AppMode::BITMAP) {
+                    games_.onTap(nowMs);
+                } else {
+                    engine_.triggerTap();
+                }
+            }
         } else if (n >= 4 &&
                    pkt[0] == 'M' && pkt[1] == 'C' && pkt[2] == 'H' && pkt[3] == 'S') {
             markClientActive(nowMs);
@@ -603,14 +629,14 @@ void WebPortal::handleGaze() {
     engine_.notifyInteraction();
     if (server_.hasArg("center") && server_.arg("center") == "1") {
         engine_.clearGaze();
-        games_.setTilt(0.0f, 0.0f);
+        games_.setExternalTilt(0.0f, 0.0f, millis());
         server_.send(200, "text/plain", "ok");
         return;
     }
     float x = server_.hasArg("x") ? server_.arg("x").toFloat() : 0.0f;
     float y = server_.hasArg("y") ? server_.arg("y").toFloat() : 0.0f;
     if (games_.needsTilt()) {
-        games_.setTilt(x, y);
+        games_.setExternalTilt(x, y, millis());
     } else {
         engine_.setGaze(x, y);
     }
@@ -706,7 +732,7 @@ void WebPortal::handleGame() {
     } else if (mode == "tilt") {
         float x = server_.hasArg("x") ? server_.arg("x").toFloat() : 0.0f;
         float y = server_.hasArg("y") ? server_.arg("y").toFloat() : 0.0f;
-        games_.setTilt(x, y);
+        games_.setExternalTilt(x, y, now);
     } else if (mode == "tap") {
         games_.onTap(now);
     } else {

@@ -516,6 +516,9 @@ bool InputProvider::ensureMpuReady(uint32_t nowMs) {
 }
 
 void InputProvider::pollTiltForGame(MiniGames& games, uint32_t nowMs) {
+    if (games.isExternalTiltActive(nowMs)) {
+        return;
+    }
     if (!ensureMpuReady(nowMs) || (nowMs - lastMpuPollMs_ < 25)) {
         return;
     }

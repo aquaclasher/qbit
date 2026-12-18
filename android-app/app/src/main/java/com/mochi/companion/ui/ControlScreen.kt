@@ -30,6 +30,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mochi.companion.data.MOCHI_EMOTIONS
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -184,6 +186,82 @@ fun ControlScreen(vm: MochiViewModel) {
                             Text("Spring Return", fontSize = 13.sp, color = MochiText)
                             Switch(checked = springReturn, onCheckedChange = { springReturn = it })
                         }
+                    }
+                }
+            }
+        }
+
+        // 1b. Phone IMU Tilt & Bluetooth / USB Gamepad Controller
+        item {
+            MochiSectionCard(title = "Phone Tilt & Gamepad Controller") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Phone IMU Tilt (Gaze & Games)", fontSize = 13.sp, color = MochiText)
+                            Text(
+                                text = if (vm.phoneTiltEnabled) {
+                                    "Live Tilt X: %.2f | Y: %.2f".format(vm.phoneTiltX, vm.phoneTiltY)
+                                } else {
+                                    "Steer Breakout, Space Shooter & Gaze by tilting phone"
+                                },
+                                fontSize = 11.sp,
+                                color = if (vm.phoneTiltEnabled) MochiCyan else MochiMuted
+                            )
+                        }
+                        Switch(
+                            checked = vm.phoneTiltEnabled,
+                            onCheckedChange = { vm.togglePhoneTilt(it) }
+                        )
+                    }
+
+                    if (vm.phoneTiltEnabled) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { vm.recenterPhoneTilt() },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Re-Center Tilt", fontSize = 12.sp) }
+                            Button(
+                                onClick = { vm.joyTap() },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Tap / Fire", fontSize = 12.sp) }
+                        }
+                        Text(
+                            "Tilt Sensitivity: ${(vm.phoneTiltSensitivity * 100).roundToInt()}%",
+                            fontSize = 11.sp,
+                            color = MochiMuted
+                        )
+                        Slider(
+                            value = vm.phoneTiltSensitivity,
+                            onValueChange = { vm.updatePhoneTiltSensitivity(it) },
+                            valueRange = 0.5f..2.0f
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Xbox / Bluetooth Gamepad", fontSize = 13.sp, color = MochiText)
+                            Text(
+                                text = when {
+                                    !vm.gamepadEnabled -> "Off (A:Tap/Blink  B:Boop  X:Shake  Y:Next  Stick:Gaze/Tilt)"
+                                    vm.connectedGamepadName != null -> "Active: ${vm.connectedGamepadName}"
+                                    else -> "Listening — pair or press any button on controller"
+                                },
+                                fontSize = 11.sp,
+                                color = if (vm.gamepadEnabled && vm.connectedGamepadName != null) MochiGreen else MochiMuted
+                            )
+                        }
+                        Switch(
+                            checked = vm.gamepadEnabled,
+                            onCheckedChange = { vm.toggleGamepad(it) }
+                        )
                     }
                 }
             }

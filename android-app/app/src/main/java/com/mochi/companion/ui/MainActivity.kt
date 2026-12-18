@@ -1,7 +1,11 @@
 package com.mochi.companion.ui
 
 import android.os.Bundle
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
+import kotlin.math.abs
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.foundation.BorderStroke
@@ -62,6 +66,10 @@ import com.mochi.companion.data.MOCHI_EMOTIONS
 class MainActivity : ComponentActivity() {
     private val vm: MochiViewModel by viewModels()
 
+    private var gpCentered = true
+    private var prevHatX = 0f
+    private var prevHatY = 0f
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
@@ -74,11 +82,80 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         vm.setAppForeground(true)
+        vm.refreshConnectedGamepad()
     }
 
     override fun onStop() {
         super.onStop()
         vm.setAppForeground(false)
+    }
+
+    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+        if (vm.gamepadEnabled &&
+            (event.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK &&
+            event.action == MotionEvent.ACTION_MOVE
+        ) {
+            vm.refreshConnectedGamepad()
+            val rawX = event.getAxisValue(MotionEvent.AXIS_X)
+            val rawY = event.getAxisValue(MotionEvent.AXIS_Y)
+            val ax = if (abs(rawX) > 0.16f) rawX else 0f
+            val ay = if (abs(rawY) > 0.16f) rawY else 0f
+            if (ax != 0f || ay != 0f) {
+                gpCentered = false
+                vm.onGamepadStick(ax, ay)
+            } else if (!gpCentered) {
+                gpCentered = true
+                vm.onGamepadStick(0f, 0f, force = true)
+            }
+
+            val hx = event.getAxisValue(MotionEvent.AXIS_HAT_X)
+            val hy = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
+            if (hy < -0.5f && prevHatY >= -0.5f) vm.setEmotion(1)
+            else if (hy > 0.5f && prevHatY <= 0.5f) vm.setEmotion(7)
+            else if (hx < -0.5f && prevHatX >= -0.5f) vm.setEmotion(3)
+            else if (hx > 0.5f && prevHatX <= 0.5f) vm.setEmotion(2)
+            prevHatX = hx
+            prevHatY = hy
+            return true
+        }
+        return super.onGenericMotionEvent(event)
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        val isGamepadKey = (event.source and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
+            (event.source and InputDevice.SOURCE_DPAD) == InputDevice.SOURCE_DPAD
+        if (vm.gamepadEnabled && isGamepadKey && event.repeatCount == 0) {
+            vm.refreshConnectedGamepad()
+            val handled = when (keyCode) {
+                KeyEvent.KEYCODE_BUTTON_A -> {
+                    if (vm.status.modeId in 2..7) vm.joyTap() else vm.doAction("blink")
+                    true
+                }
+                KeyEvent.KEYCODE_BUTTON_B -> {
+                    vm.doAction("tap")
+                    true
+                }
+                KeyEvent.KEYCODE_BUTTON_X -> {
+                    vm.doAction("shake")
+                    true
+                }
+                KeyEvent.KEYCODE_BUTTON_Y, KeyEvent.KEYCODE_BUTTON_R1 -> {
+                    vm.doAction("next")
+                    true
+                }
+                KeyEvent.KEYCODE_BUTTON_L1 -> {
+                    vm.doAction("feed")
+                    true
+                }
+                KeyEvent.KEYCODE_DPAD_UP -> { vm.setEmotion(1); true }
+                KeyEvent.KEYCODE_DPAD_DOWN -> { vm.setEmotion(7); true }
+                KeyEvent.KEYCODE_DPAD_LEFT -> { vm.setEmotion(3); true }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> { vm.setEmotion(2); true }
+                else -> false
+            }
+            if (handled) return true
+        }
+        return super.onKeyDown(keyCode, event)
     }
 }
 
