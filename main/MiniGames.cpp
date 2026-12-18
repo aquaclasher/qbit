@@ -108,9 +108,6 @@ void MiniGames::exitToFace() {
     streamTail_      = 0;
     extTiltUntilMs_  = 0;
 }
-    streamHead_      = 0;
-    streamTail_      = 0;
-}
 
 void MiniGames::startJumpGame(uint32_t nowMs) {
     (void)nowMs;
