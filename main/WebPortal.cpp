@@ -94,17 +94,6 @@ struct WebPortal::ArgView {
         }
         return parseQueryParam(query, qLen, key, out, outSize);
     }
-
-    bool getRaw(const char* key, const char*& outPtr, size_t& outLen) const {
-        if (srv != nullptr) {
-            if (!srv->hasArg(key)) return false;
-            const String& v = srv->arg(key);
-            outPtr = v.c_str();
-            outLen = v.length();
-            return true;
-        }
-        return findRawQueryValue(query, qLen, key, outPtr, outLen);
-    }
 };
 
 void WebPortal::sanitizeName(const String& in, char* out, size_t maxLen) {
@@ -503,7 +492,7 @@ void WebPortal::update(uint32_t nowMs) {
 
         if (!isApMode_ && !otaActive_ &&
             WiFi.status() == WL_CONNECTED &&
-            games_.getMode() != AppMode::STREAM) {
+            !games_.isStreaming()) {
             updateCloud(nowMs);
         }
     }
@@ -926,9 +915,19 @@ void WebPortal::executeCommand(const char* cmd,
             games_.exitToFace();
             return;
         }
+        String httpHexBacking;
         const char* hexPtr = nullptr;
         size_t hexLen = 0;
-        if (!args.getRaw("hex", hexPtr, hexLen)) {
+        if (args.srv != nullptr) {
+            if (!args.srv->hasArg("hex")) {
+                httpCode = 400;
+                replyMsg = "missing hex";
+                return;
+            }
+            httpHexBacking = args.srv->arg("hex");
+            hexPtr = httpHexBacking.c_str();
+            hexLen = httpHexBacking.length();
+        } else if (!findRawQueryValue(args.query, args.qLen, "hex", hexPtr, hexLen)) {
             httpCode = 400;
             replyMsg = "missing hex";
             return;
@@ -1160,7 +1159,8 @@ void WebPortal::updateCloud(uint32_t nowMs) {
 
     tlsClient_.setInsecure();
     tlsClient_.setHandshakeTimeout(5);
-    tlsClient_.setTimeout(4);
+    tlsClient_.setTimeout(4000);
+    tlsClient_.setConnectionTimeout(4000);
 
     mqttClient_.setServer(cloudHost_, cloudPort_);
     mqttClient_.setKeepAlive(45);

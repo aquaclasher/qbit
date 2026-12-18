@@ -9,6 +9,7 @@ public:
     MiniGames();
 
     AppMode getMode() const { return mode_; }
+    bool isStreaming() const { return streamActive_; }
     bool needsTilt() const {
         return mode_ == AppMode::GAME_BREAKOUT || mode_ == AppMode::GAME_SPACE;
     }
