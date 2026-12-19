@@ -694,7 +694,7 @@ void WebPortal::buildStatusJson(char* out, size_t outSize) {
         "\"bestStack\":%u,\"bestBreakout\":%u,\"bestSpace\":%u,"
         "\"battPresent\":%s,\"battMv\":%u,\"battPct\":%u,\"battState\":\"%s\","
         "\"udpPort\":%u,\"udpRx\":%lu,\"udpLost\":%lu,\"udpBuf\":%u,\"udpBufCap\":%u,"
-        "\"pomodoroActive\":%s,\"pomodoroBreak\":%s,\"pomodoroSec\":%lu,\"imu\":%s,\"mode\":\"%s\","
+        "\"pomodoroActive\":%s,\"pomodoroBreak\":%s,\"pomodoroSec\":%lu,\"karaoke\":%s,\"imu\":%s,\"mode\":\"%s\","
         "\"ip\":\"%s\",\"rssi\":%d,\"cpuMhz\":%u,\"heap\":%lu,\"uptime\":%lu,\"fw\":\"%s\","
         "\"cloudEn\":%s,\"cloudOk\":%s,\"deviceId\":\"%s\"}",
         static_cast<unsigned>(engine_.getEmotion()),
@@ -732,6 +732,7 @@ void WebPortal::buildStatusJson(char* out, size_t outSize) {
         engine_.isPomodoroActive() ? "true" : "false",
         engine_.isPomodoroBreak() ? "true" : "false",
         static_cast<unsigned long>(engine_.getPomodoroRemainingSec()),
+        engine_.isKaraoke() ? "true" : "false",
         inputs_.isMpuPresent() ? "true" : "false",
         isApMode_ ? "AP" : "STA",
         ipStr,
@@ -845,6 +846,18 @@ void WebPortal::executeCommand(const char* cmd,
             clockWeather_.exit();
             games_.exitToFace();
             engine_.triggerBatteryAnim(BatteryState::FULL);
+        } else if (strcmp(buf, "karaoke") == 0) {
+            char onBuf[8];
+            bool enable = args.get("on", onBuf, sizeof(onBuf))
+                              ? (atoi(onBuf) != 0)
+                              : !engine_.isKaraoke();
+            char titleBuf[24] = {0};
+            args.get("title", titleBuf, sizeof(titleBuf));
+            if (enable) {
+                clockWeather_.exit();
+                games_.exitToFace();
+            }
+            engine_.triggerKaraoke(enable, titleBuf);
         } else if (strcmp(buf, "next") == 0) {
             clockWeather_.exit();
             games_.exitToFace();
@@ -884,7 +897,7 @@ void WebPortal::executeCommand(const char* cmd,
     if (strcmp(cmd, "macro") == 0) {
         engine_.notifyInteraction();
         int id = args.get("id", buf, sizeof(buf)) ? atoi(buf) : 0;
-        if (id < 0 || id > 3) id = 0;
+        if (id < 0 || id > 5) id = 0;
         clockWeather_.exit();
         games_.exitToFace();
         engine_.playMacro(static_cast<uint8_t>(id));

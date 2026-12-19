@@ -42,17 +42,27 @@ void EyeRenderer::render(const EyePair& eyes,
     display_.clearBuffer();
     display_.setDrawColor(1);
 
-    drawSingleEye(eyes.left, true, emotion, animPhaseMs, winkClosed);
-    drawSingleEye(eyes.right, false, emotion, animPhaseMs, winkClosed);
+    bool isPomoInEyes = (extras != nullptr && extras->pomodoroActive &&
+                         extras->specialAnim == SpecialAnim::NONE);
+    bool isKaraoke = (extras != nullptr && extras->specialAnim == SpecialAnim::KARAOKE);
+
+    drawSingleEye(eyes.left, true, emotion, animPhaseMs, winkClosed, isPomoInEyes);
+    drawSingleEye(eyes.right, false, emotion, animPhaseMs, winkClosed, isPomoInEyes);
+
+    if (isPomoInEyes) {
+        drawPomodoroInEyes(eyes, *extras, animPhaseMs);
+    }
 
     bool hasSpeech = (bannerText != nullptr && bannerText[0] != '\0');
     bool isYawning = (extras != nullptr && extras->specialAnim == SpecialAnim::WAKE_YAWN &&
-                      extras->specialElapsedMs < 1100U);
-    bool isTalking = hasSpeech && !isYawning && (emotion != EmotionID::EATING);
+                      extras->specialElapsedMs >= 550U && extras->specialElapsedMs < 1650U);
+    bool isTalking = hasSpeech && !isYawning && !isKaraoke && (emotion != EmotionID::EATING);
 
     // Mouth stays naturally centered; speech bubble docks cleanly at bottom-left or bottom-right
     if (isYawning) {
-        drawYawnMouth(mouth, extras->specialElapsedMs);
+        drawYawnMouth(mouth, static_cast<uint16_t>(extras->specialElapsedMs - 550U));
+    } else if (isKaraoke) {
+        drawSingingMouth(mouth, animPhaseMs);
     } else {
         drawMouth(mouth, emotion, animPhaseMs, isTalking);
     }
@@ -68,9 +78,8 @@ void EyeRenderer::render(const EyePair& eyes,
             drawBatteryBuddy(extras->specialElapsedMs, false);
         } else if (extras->specialAnim == SpecialAnim::BATT_FULL) {
             drawBatteryBuddy(extras->specialElapsedMs, true);
-        }
-        if (extras->pomodoroActive) {
-            drawPomodoroHud(*extras);
+        } else if (isKaraoke) {
+            drawKaraokeOverlay(animPhaseMs);
         }
     }
 
@@ -85,7 +94,8 @@ void EyeRenderer::drawSingleEye(const EyeParams& eye,
                                 bool isLeft,
                                 EmotionID emotion,
                                 uint16_t animPhaseMs,
-                                bool winkClosed) {
+                                bool winkClosed,
+                                bool skipCatchlight) {
     switch (emotion) {
         case EmotionID::HAPPY:
         case EmotionID::EATING:
@@ -95,7 +105,7 @@ void EyeRenderer::drawSingleEye(const EyeParams& eye,
             if (!isLeft && winkClosed) {
                 drawHappyEye(eye);
             } else {
-                drawStandardEye(eye, isLeft, emotion);
+                drawStandardEye(eye, isLeft, emotion, skipCatchlight);
             }
             break;
         case EmotionID::LOVE:
@@ -105,12 +115,12 @@ void EyeRenderer::drawSingleEye(const EyeParams& eye,
             drawDizzyEye(eye, isLeft, animPhaseMs);
             break;
         default:
-            drawStandardEye(eye, isLeft, emotion);
+            drawStandardEye(eye, isLeft, emotion, skipCatchlight);
             break;
     }
 }
 
-void EyeRenderer::drawStandardEye(const EyeParams& eye, bool isLeft, EmotionID emotion) {
+void EyeRenderer::drawStandardEye(const EyeParams& eye, bool isLeft, EmotionID emotion, bool skipCatchlight) {
     int16_t w  = toPx(eye.width);
     int16_t h  = toPx(eye.height);
     int16_t bx = toPx(eye.centerX) + toPx(eye.pupilOffsetX);
@@ -159,7 +169,8 @@ void EyeRenderer::drawStandardEye(const EyeParams& eye, bool isLeft, EmotionID e
         display_.drawDisc(px, py, pr);
         display_.setDrawColor(1);
         display_.drawDisc(px - pr / 3 - 1, py - pr / 3 - 1, 1);
-    } else if ((emotion == EmotionID::IDLE || emotion == EmotionID::HUNGRY ||
+    } else if (!skipCatchlight &&
+               (emotion == EmotionID::IDLE || emotion == EmotionID::HUNGRY ||
                 emotion == EmotionID::WINK || emotion == EmotionID::SHY ||
                 emotion == EmotionID::CRYING) && h >= 16) {
         // Glossy anime catchlight glint inside open eyes
@@ -748,35 +759,123 @@ void EyeRenderer::drawBanner(const char* bannerText,
     }
 }
 
-void EyeRenderer::drawPomodoroHud(const RenderExtras& ex) {
+void EyeRenderer::drawPomodoroInEyes(const EyePair& eyes, const RenderExtras& ex, uint16_t animPhaseMs) {
+    uint32_t leftVal  = (ex.pomodoroRemSec >= 3600UL) ? (ex.pomodoroRemSec / 3600UL) : (ex.pomodoroRemSec / 60UL);
+    uint32_t rightVal = (ex.pomodoroRemSec >= 3600UL) ? ((ex.pomodoroRemSec % 3600UL) / 60UL) : (ex.pomodoroRemSec % 60UL);
+    if (leftVal > 99UL) leftVal = 99UL;
+
+    char lStr[4];
+    char rStr[4];
+    snprintf(lStr, sizeof(lStr), "%02lu", static_cast<unsigned long>(leftVal));
+    snprintf(rStr, sizeof(rStr), "%02lu", static_cast<unsigned long>(rightVal));
+
+    display_.setFont(u8g2_font_logisoso24_tn);
     display_.setDrawColor(0);
-    display_.drawBox(0, 0, SCREEN_WIDTH, 10);
+
+    int16_t lh = toPx(eyes.left.height);
+    int16_t rh = toPx(eyes.right.height);
+    if (lh >= 26) {
+        int16_t lcx = toPx(eyes.left.centerX);
+        int16_t lcy = toPx(eyes.left.centerY);
+        int16_t lw  = display_.getStrWidth(lStr);
+        display_.drawStr(lcx - lw / 2, lcy + 12, lStr);
+    }
+    if (rh >= 26) {
+        int16_t rcx = toPx(eyes.right.centerX);
+        int16_t rcy = toPx(eyes.right.centerY);
+        int16_t rw  = display_.getStrWidth(rStr);
+        display_.drawStr(rcx - rw / 2, rcy + 12, rStr);
+    }
+
+    display_.setDrawColor(1);
+    // Blinking colon on the nose bridge
+    if (((animPhaseMs / 500U) & 0x01U) == 0U) {
+        int16_t midY = (toPx(eyes.left.centerY) + toPx(eyes.right.centerY)) / 2;
+        display_.drawBox(63, midY - 6, 3, 3);
+        display_.drawBox(63, midY + 3, 3, 3);
+    }
+
+    // Minimal 2px bottom-edge progress bar (zero top crowding!)
+    uint8_t pct = (ex.pomodoroPct > 100) ? 100 : ex.pomodoroPct;
+    int16_t fillW = static_cast<int16_t>((120 * pct) / 100);
+    display_.drawHLine(4, 62, 120);
+    if (fillW > 0) {
+        display_.drawBox(4, 61, fillW, 3);
+    }
+}
+
+void EyeRenderer::drawSingingMouth(const EyeParams& mouth, uint16_t animPhaseMs) {
+    int16_t bx = toPx(mouth.centerX);
+    int16_t by = toPx(mouth.centerY);
+    uint8_t beat = static_cast<uint8_t>((animPhaseMs / 160U) % 4U);
+    display_.setDrawColor(1);
+    if (beat == 0) {
+        // Wide happy "D" singing belt
+        display_.drawFilledEllipse(bx, by, 7, 5);
+        display_.setDrawColor(0);
+        display_.drawFilledEllipse(bx, by, 4, 3);
+        display_.setDrawColor(1);
+    } else if (beat == 1 || beat == 3) {
+        // Mid "o" syllable
+        display_.drawDisc(bx, by, 4);
+        display_.setDrawColor(0);
+        display_.drawDisc(bx, by, 2);
+        display_.setDrawColor(1);
+    } else {
+        // Small smiling hum
+        display_.drawRBox(bx - 5, by - 1, 10, 3, 1);
+    }
+}
+
+void EyeRenderer::drawMusicNote(int16_t x, int16_t y, bool beamed) {
+    if (y < 3 || y > SCREEN_HEIGHT - 3 || x < 2 || x > SCREEN_WIDTH - 4) return;
+    if (beamed) {
+        display_.drawDisc(x, y, 2);
+        display_.drawDisc(x + 6, y - 1, 2);
+        display_.drawVLine(x + 2, y - 7, 8);
+        display_.drawVLine(x + 8, y - 8, 8);
+        display_.drawLine(x + 2, y - 7, x + 8, y - 8);
+        display_.drawLine(x + 2, y - 6, x + 8, y - 7);
+    } else {
+        display_.drawDisc(x, y, 2);
+        display_.drawVLine(x + 2, y - 8, 8);
+        display_.drawLine(x + 2, y - 8, x + 5, y - 6);
+    }
+}
+
+void EyeRenderer::drawKaraokeOverlay(uint16_t animPhaseMs) {
+    display_.setDrawColor(1);
+    // Bobbing angled handheld microphone at bottom-right
+    int16_t bob = ((animPhaseMs / 160U) & 0x01U) ? -2 : 0;
+    int16_t mx  = 96;
+    int16_t my  = 46 + bob;
+
+    // Clear small aura around mic head
+    display_.setDrawColor(0);
+    display_.drawDisc(mx, my, 7);
     display_.setDrawColor(1);
 
-    uint32_t mins = ex.pomodoroRemSec / 60UL;
-    uint32_t secs = ex.pomodoroRemSec % 60UL;
-    char lbl[12];
-    snprintf(
-        lbl,
-        sizeof(lbl),
-        "%c %02lu:%02lu",
-        ex.pomodoroIsBreak ? 'B' : 'F',
-        static_cast<unsigned long>(mins),
-        static_cast<unsigned long>(secs)
-    );
-    display_.setFont(u8g2_font_5x7_tf);
-    display_.drawStr(2, 7, lbl);
+    // Handle tilted gently away from mouth
+    display_.drawLine(mx + 2, my + 4, mx + 10, my + 16);
+    display_.drawLine(mx + 3, my + 3, mx + 11, my + 15);
+    display_.drawLine(mx + 1, my + 5, mx + 9, my + 17);
 
-    constexpr int16_t BAR_X = 44;
-    constexpr int16_t BAR_Y = 2;
-    constexpr int16_t BAR_W = 81;
-    constexpr int16_t BAR_H = 5;
-    display_.drawRFrame(BAR_X, BAR_Y, BAR_W, BAR_H, 2);
-    uint8_t pct = (ex.pomodoroPct > 100) ? 100 : ex.pomodoroPct;
-    int16_t fillW = static_cast<int16_t>(((BAR_W - 2) * pct) / 100);
-    if (fillW > 0) {
-        display_.drawBox(BAR_X + 1, BAR_Y + 1, fillW, BAR_H - 2);
-    }
+    // Mic grille ball + band
+    display_.drawDisc(mx, my, 5);
+    display_.setDrawColor(0);
+    display_.drawHLine(mx - 4, my, 9);
+    display_.drawPixel(mx - 2, my - 2);
+    display_.drawPixel(mx + 2, my - 2);
+    display_.drawPixel(mx, my - 3);
+    display_.setDrawColor(1);
+
+    // 3 floating rising music notes on left & right
+    uint16_t p1 = animPhaseMs % 1800U;
+    uint16_t p2 = (animPhaseMs + 600U) % 1800U;
+    uint16_t p3 = (animPhaseMs + 1200U) % 1800U;
+    drawMusicNote(10 + ((p1 / 300U) & 1) * 2, 54 - static_cast<int16_t>(p1 / 38U), false);
+    drawMusicNote(112, 42 - static_cast<int16_t>(p2 / 46U), true);
+    drawMusicNote(18 - ((p3 / 280U) & 1) * 2, 34 - static_cast<int16_t>(p3 / 56U), true);
 }
 
 void EyeRenderer::drawWaterGlass(uint16_t elapsedMs, bool drinking) {

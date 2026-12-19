@@ -244,6 +244,7 @@ void setup() {
     uint32_t now = millis();
     engine.begin(now);
     inputs.begin();
+    games.begin();
 #ifdef TARGET_ESP32_C3
     battery.begin();
     portal.begin();

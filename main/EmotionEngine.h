@@ -21,6 +21,7 @@ public:
     void triggerWaterReminder();
     void triggerDrink();
     void triggerGentleWake();
+    void triggerKaraoke(bool on, const char* title = nullptr);
     void triggerBatteryAnim(BatteryState state);
     void notifyInteraction();
     void setGaze(float x, float y);
@@ -40,6 +41,7 @@ public:
     bool isLivingMode() const { return livingMode_; }
     bool isHungry() const { return emotion_ == EmotionID::HUNGRY; }
     bool isThirsty() const { return specialAnim_ == SpecialAnim::WATER_REMIND; }
+    bool isKaraoke() const { return specialAnim_ == SpecialAnim::KARAOKE; }
     bool isWinkClosed() const;
     uint16_t getDemoIntervalMs() const { return demoIntervalMs_; }
     bool isPomodoroActive() const { return pomodoroActive_; }

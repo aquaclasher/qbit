@@ -189,10 +189,10 @@ input[type=range]{width:100%;accent-color:var(--accent)}
         <button class="btn danger" onclick="pomo(0)">Stop</button>
       </div>
       <div class="g4" style="margin-top:8px">
-        <button class="btn" onclick="act('water')">Water Glass</button>
+        <button class="btn" onclick="act('water')">Water</button>
+        <button class="btn" id="karaokeBtn" onclick="act('karaoke')">Karaoke</button>
         <button class="btn" onclick="act('battlow')">Low Batt</button>
         <button class="btn" onclick="act('battfull')">Full Batt</button>
-        <button class="btn" onclick="post('/api/game',{mode:'face'}).then(()=>refreshStatus())">Face</button>
       </div>
     </div>
   </div>
@@ -420,6 +420,7 @@ async function refreshStatus(){
     g('autoBtn').textContent='Demo: '+(d.autoDemo?'ON':'OFF');
     g('autoBtn').classList.toggle('active',!!d.autoDemo);
     g('clockBtn').classList.toggle('active',clockOn);
+    g('karaokeBtn').classList.toggle('active',!!d.karaoke);
     if(d.botName){g('brandTitle').textContent=d.botName+' Console';document.title=d.botName+' Console';}
     g('modePill').textContent=d.mode+' \u2022 '+rtt+'ms';
     g('subStatus').textContent=(EMO[d.emotion]||'Idle')+' \u2022 '+d.ip;

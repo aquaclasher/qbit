@@ -43,6 +43,18 @@ class AppPrefs(context: Context) {
             prefs.edit().putBoolean("show_splash", value).apply()
         }
 
+    var showOledPreview: Boolean
+        get() = prefs.getBoolean("show_oled_preview", false)
+        set(value) {
+            prefs.edit().putBoolean("show_oled_preview", value).apply()
+        }
+
+    var karaokeSnifferEnabled: Boolean
+        get() = prefs.getBoolean("karaoke_sniffer_enabled", false)
+        set(value) {
+            prefs.edit().putBoolean("karaoke_sniffer_enabled", value).apply()
+        }
+
     var oledTint: OledTint
         get() {
             val ord = prefs.getInt("oled_tint", OledTint.CYAN.ordinal)

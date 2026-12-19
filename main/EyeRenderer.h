@@ -31,9 +31,10 @@ private:
                        bool isLeft,
                        EmotionID emotion,
                        uint16_t animPhaseMs,
-                       bool winkClosed);
+                       bool winkClosed,
+                       bool skipCatchlight = false);
 
-    void drawStandardEye(const EyeParams& eye, bool isLeft, EmotionID emotion);
+    void drawStandardEye(const EyeParams& eye, bool isLeft, EmotionID emotion, bool skipCatchlight = false);
     void drawHappyEye(const EyeParams& eye);
     void drawHeartEye(const EyeParams& eye, uint16_t animPhaseMs);
     void drawDizzyEye(const EyeParams& eye, bool isLeft, uint16_t animPhaseMs);
@@ -45,9 +46,12 @@ private:
     void drawMiniHeart(int16_t cx, int16_t cy);
     void drawCookie(int16_t cx, int16_t cy, int16_t r);
     void drawTinyZ(int16_t x, int16_t y, uint8_t size);
-    void drawPomodoroHud(const RenderExtras& ex);
+    void drawPomodoroInEyes(const EyePair& eyes, const RenderExtras& ex, uint16_t animPhaseMs);
     void drawWaterGlass(uint16_t elapsedMs, bool drinking);
     void drawYawnMouth(const EyeParams& mouth, uint16_t elapsedMs);
+    void drawSingingMouth(const EyeParams& mouth, uint16_t animPhaseMs);
+    void drawKaraokeOverlay(uint16_t animPhaseMs);
+    void drawMusicNote(int16_t x, int16_t y, bool beamed);
     void drawBatteryBuddy(uint16_t elapsedMs, bool isFull);
     void drawBanner(const char* bannerText,
                     uint16_t elapsedMs,

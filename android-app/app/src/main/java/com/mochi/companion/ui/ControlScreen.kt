@@ -1,5 +1,6 @@
 package com.mochi.companion.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -31,9 +32,11 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -51,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mochi.companion.data.MOCHI_EMOTIONS
+import com.mochi.companion.data.MochiMediaListenerService
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -58,6 +62,7 @@ import kotlin.math.roundToInt
 @Composable
 fun ControlScreen(vm: MochiViewModel) {
     val st = vm.status
+    val detectedTrack by MochiMediaListenerService.currentTrackLabel.collectAsState()
     var joyX by remember { mutableFloatStateOf(0f) }
     var joyY by remember { mutableFloatStateOf(0f) }
     var springReturn by remember { mutableStateOf(true) }
@@ -65,11 +70,46 @@ fun ControlScreen(vm: MochiViewModel) {
     var bannerMs by remember { mutableIntStateOf(3000) }
     var dockRight by remember { mutableStateOf(false) }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Optional pinned live OLED face simulator
+        Surface(color = MochiSurface, tonalElevation = 3.dp) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (vm.showOledPreview) "Live OLED Preview (Pinned)" else "OLED Preview",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (vm.showOledPreview) MochiCyan else MochiMuted
+                    )
+                    Switch(
+                        checked = vm.showOledPreview,
+                        onCheckedChange = { vm.toggleOledPreview(it) }
+                    )
+                }
+                AnimatedVisibility(visible = vm.showOledPreview) {
+                    LiveOledFacePreview(
+                        status = st,
+                        tint = vm.oledTint,
+                        gazeX = vm.liveGazeX,
+                        gazeY = vm.liveGazeY
+                    )
+                }
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            contentPadding = PaddingValues(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
         // 1. Gaze Joystick + Tap
         item {
             MochiSectionCard(title = "Gaze Joystick") {
@@ -391,17 +431,73 @@ fun ControlScreen(vm: MochiViewModel) {
             }
         }
 
-        // 4. Desk Buddy, Macros, Clock & Mini-Games
+        // 4. Karaoke Mode & Auto Song Sniffer
+        item {
+            val hasAccess = vm.hasNotificationAccess()
+            MochiSectionCard(title = "Karaoke & Song Sniffer") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { vm.toggleKaraoke(!st.karaoke, detectedTrack) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (st.karaoke) MochiViolet else MochiCyan
+                            ),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(if (st.karaoke) "Stop Singing" else "Karaoke Sing", fontSize = 12.sp)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Auto Song Sniffer", fontSize = 13.sp, color = MochiText)
+                            Text(
+                                text = when {
+                                    detectedTrack != null -> "Playing: $detectedTrack"
+                                    vm.karaokeSnifferEnabled && !hasAccess -> "Needs Notification Access"
+                                    vm.karaokeSnifferEnabled -> "Listening for media playback"
+                                    else -> "Zero-polling OS media hook"
+                                },
+                                fontSize = 11.sp,
+                                color = if (detectedTrack != null) MochiGreen else MochiMuted
+                            )
+                        }
+                        Switch(
+                            checked = vm.karaokeSnifferEnabled,
+                            onCheckedChange = { vm.toggleKaraokeSniffer(it) }
+                        )
+                    }
+                    if (vm.karaokeSnifferEnabled && !hasAccess) {
+                        OutlinedButton(
+                            onClick = { vm.openNotificationAccess() },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Grant Notification Access", fontSize = 12.sp) }
+                        Text(
+                            text = "Android 13+: if blocked, open App Info \u2192 \u22EE \u2192 Allow restricted settings first.",
+                            color = MochiMuted,
+                            fontSize = 10.sp
+                        )
+                    }
+                }
+            }
+        }
+
+        // 5. Desk Buddy, Macros, Clock & Mini-Games
         item {
             MochiSectionCard(title = "Emote Macros, Clock & Pomodoro") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { vm.playMacro(0) }, modifier = Modifier.weight(1f)) { Text("Wake Up", fontSize = 12.sp) }
-                        OutlinedButton(onClick = { vm.playMacro(1) }, modifier = Modifier.weight(1f)) { Text("Cheer", fontSize = 12.sp) }
+                        OutlinedButton(onClick = { vm.playMacro(1) }, modifier = Modifier.weight(1f)) { Text("Tsundere", fontSize = 12.sp) }
+                        OutlinedButton(onClick = { vm.playMacro(2) }, modifier = Modifier.weight(1f)) { Text("Sugar Rush", fontSize = 12.sp) }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { vm.playMacro(2) }, modifier = Modifier.weight(1f)) { Text("Rage", fontSize = 12.sp) }
-                        OutlinedButton(onClick = { vm.playMacro(3) }, modifier = Modifier.weight(1f)) { Text("Peek", fontSize = 12.sp) }
+                        OutlinedButton(onClick = { vm.playMacro(3) }, modifier = Modifier.weight(1f)) { Text("Sus Scan", fontSize = 12.sp) }
+                        OutlinedButton(onClick = { vm.playMacro(4) }, modifier = Modifier.weight(1f)) { Text("Cheer", fontSize = 12.sp) }
+                        OutlinedButton(onClick = { vm.playMacro(5) }, modifier = Modifier.weight(1f)) { Text("Peek", fontSize = 12.sp) }
                     }
                     val pomoTxt = if (st.pomodoroActive) {
                         val prefix = if (st.pomodoroBreak) "BREAK" else "FOCUS"
@@ -468,6 +564,7 @@ fun ControlScreen(vm: MochiViewModel) {
                     }
                 }
             }
+        }
         }
     }
 }

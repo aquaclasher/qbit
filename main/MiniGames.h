@@ -7,6 +7,7 @@
 class MiniGames {
 public:
     MiniGames();
+    void begin();
 
     AppMode getMode() const { return mode_; }
     bool isStreaming() const { return streamActive_; }
@@ -145,6 +146,9 @@ private:
     uint16_t spaceScore_;
     uint16_t bestSpaceScore_;
     bool     spaceGameOver_;
+    bool     scoresDirty_;
+
+    void saveHighScores();
 
     void resetJumpRound();
     void resetReflexRound(uint32_t nowMs);

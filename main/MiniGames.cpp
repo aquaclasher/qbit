@@ -2,6 +2,9 @@
 #include <Arduino.h>
 #include <stdio.h>
 #include <string.h>
+#ifdef TARGET_ESP32_C3
+#include <Preferences.h>
+#endif
 
 namespace {
 constexpr int16_t GROUND_Y   = 54;
@@ -81,7 +84,8 @@ MiniGames::MiniGames()
       boomFrames_(0),
       spaceScore_(0),
       bestSpaceScore_(0),
-      spaceGameOver_(false) {
+      spaceGameOver_(false),
+      scoresDirty_(false) {
     memset(customBitmap_, 0, sizeof(customBitmap_));
     memset(streamRing_, 0, sizeof(streamRing_));
     memset(pipeX_, 0, sizeof(pipeX_));
@@ -98,7 +102,40 @@ MiniGames::MiniGames()
     memset(enemyType_, 0, sizeof(enemyType_));
 }
 
+void MiniGames::begin() {
+#ifdef TARGET_ESP32_C3
+    Preferences p;
+    if (p.begin("mochigame", true)) {
+        bestJumpScore_     = p.getUShort("hsJmp", 0);
+        bestReflexMs_      = p.getUShort("hsRfx", 0);
+        bestFlappyScore_   = p.getUShort("hsFlp", 0);
+        bestStackScore_    = p.getUShort("hsStk", 0);
+        bestBreakoutScore_ = p.getUShort("hsBrk", 0);
+        bestSpaceScore_    = p.getUShort("hsSpc", 0);
+        p.end();
+    }
+#endif
+}
+
+void MiniGames::saveHighScores() {
+    if (!scoresDirty_) return;
+#ifdef TARGET_ESP32_C3
+    Preferences p;
+    if (p.begin("mochigame", false)) {
+        p.putUShort("hsJmp", bestJumpScore_);
+        p.putUShort("hsRfx", bestReflexMs_);
+        p.putUShort("hsFlp", bestFlappyScore_);
+        p.putUShort("hsStk", bestStackScore_);
+        p.putUShort("hsBrk", bestBreakoutScore_);
+        p.putUShort("hsSpc", bestSpaceScore_);
+        p.end();
+    }
+#endif
+    scoresDirty_ = false;
+}
+
 void MiniGames::exitToFace() {
+    saveHighScores();
     mode_            = AppMode::FACE;
     streamActive_    = false;
     streamBuffering_ = false;
@@ -354,6 +391,8 @@ void MiniGames::onTap(uint32_t nowMs) {
             lastReflexMs_  = (delta > 9999UL) ? 9999 : static_cast<uint16_t>(delta);
             if (bestReflexMs_ == 0 || lastReflexMs_ < bestReflexMs_) {
                 bestReflexMs_ = lastReflexMs_;
+                scoresDirty_  = true;
+                saveHighScores();
             }
             reflexTooEarly_ = false;
             reflexState_    = ReflexState::RESULT;
@@ -385,6 +424,7 @@ void MiniGames::onTap(uint32_t nowMs) {
 
         if (newR <= newL) {
             stackGameOver_ = true;
+            saveHighScores();
             return;
         }
 
@@ -403,7 +443,10 @@ void MiniGames::onTap(uint32_t nowMs) {
         }
 
         ++stackScore_;
-        if (stackScore_ > bestStackScore_) bestStackScore_ = stackScore_;
+        if (stackScore_ > bestStackScore_) {
+            bestStackScore_ = stackScore_;
+            scoresDirty_    = true;
+        }
         curBlockW_     = newW;
         curBlockX_     = (stackScore_ & 1) ? (STACK_MAX_X - curBlockW_) : STACK_MIN_X;
         curBlockDir_   = (stackScore_ & 1) ? -1 : 1;
@@ -520,7 +563,10 @@ void MiniGames::renderJump(U8G2& display) {
             obsW_ = static_cast<uint8_t>(random(7, 12));
             obsH_ = static_cast<uint8_t>(random(10, 18));
             ++jumpScore_;
-            if (jumpScore_ > bestJumpScore_) bestJumpScore_ = jumpScore_;
+            if (jumpScore_ > bestJumpScore_) {
+                bestJumpScore_ = jumpScore_;
+                scoresDirty_   = true;
+            }
             obsSpeed_ = static_cast<uint8_t>(3 + (jumpScore_ / 6));
             if (obsSpeed_ > 6) obsSpeed_ = 6;
         }
@@ -531,6 +577,7 @@ void MiniGames::renderJump(U8G2& display) {
         bool hitY = (py + PLAYER_SZ - 1 > obsY);
         if (hitX && hitY) {
             jumpGameOver_ = true;
+            saveHighScores();
         }
     }
 
@@ -635,7 +682,10 @@ void MiniGames::renderFlappy(U8G2& display) {
             if (!pipeScored_[i] && pipeX_[i] + PIPE_W < BIRD_X) {
                 pipeScored_[i] = true;
                 ++flappyScore_;
-                if (flappyScore_ > bestFlappyScore_) bestFlappyScore_ = flappyScore_;
+                if (flappyScore_ > bestFlappyScore_) {
+                    bestFlappyScore_ = flappyScore_;
+                    scoresDirty_     = true;
+                }
             }
 
             // Pipe collision
@@ -644,6 +694,7 @@ void MiniGames::renderFlappy(U8G2& display) {
                 int16_t botBeg = static_cast<int16_t>(pipeGapY_[i]) + GAP_H / 2;
                 if (by + 1 < topEnd || by + BIRD_S - 1 > botBeg) {
                     flappyGameOver_ = true;
+                    saveHighScores();
                 }
             }
         }
@@ -803,6 +854,7 @@ void MiniGames::renderBreakout(U8G2& display) {
                         ++breakoutScore_;
                         if (breakoutScore_ > bestBreakoutScore_) {
                             bestBreakoutScore_ = breakoutScore_;
+                            scoresDirty_       = true;
                         }
                         if (brickMask_ == 0) {
                             ++breakoutLevel_;
@@ -823,6 +875,7 @@ void MiniGames::renderBreakout(U8G2& display) {
                 } else {
                     breakoutLives_    = 0;
                     breakoutGameOver_ = true;
+                    saveHighScores();
                 }
             }
         }
@@ -922,7 +975,10 @@ void MiniGames::renderSpace(U8G2& display) {
                     boomY_           = enemyY_[e];
                     boomFrames_      = 4;
                     ++spaceScore_;
-                    if (spaceScore_ > bestSpaceScore_) bestSpaceScore_ = spaceScore_;
+                    if (spaceScore_ > bestSpaceScore_) {
+                        bestSpaceScore_ = spaceScore_;
+                        scoresDirty_    = true;
+                    }
                     destroyed = true;
                     break;
                 }
@@ -932,6 +988,7 @@ void MiniGames::renderSpace(U8G2& display) {
             // Ship hit check (ship at x=10, y=shipY_)
             if (enemyX_[e] <= 16 && enemyX_[e] >= 4 && abs(enemyY_[e] - shipY_) <= 6) {
                 spaceGameOver_ = true;
+                saveHighScores();
             }
         }
 

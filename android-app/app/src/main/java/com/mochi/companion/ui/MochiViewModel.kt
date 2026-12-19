@@ -24,6 +24,7 @@ import com.mochi.companion.data.GitHubUpdater
 import com.mochi.companion.data.MochiClient
 import com.mochi.companion.data.MochiCloudClient
 import com.mochi.companion.data.MochiDiscovery
+import com.mochi.companion.data.MochiMediaListenerService
 import com.mochi.companion.data.MochiStatus
 import com.mochi.companion.data.OledTint
 import com.mochi.companion.data.ReleaseInfo
@@ -77,6 +78,14 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
     var statsForNerds by mutableStateOf(prefs.statsForNerds)
         private set
     var showSplash by mutableStateOf(prefs.showSplash)
+        private set
+    var showOledPreview by mutableStateOf(prefs.showOledPreview)
+        private set
+    var karaokeSnifferEnabled by mutableStateOf(prefs.karaokeSnifferEnabled)
+        private set
+    var liveGazeX by mutableFloatStateOf(0f)
+        private set
+    var liveGazeY by mutableFloatStateOf(0f)
         private set
     var status by mutableStateOf(MochiStatus())
         private set
@@ -262,6 +271,32 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleShowSplash(enabled: Boolean) {
         showSplash = enabled
         prefs.showSplash = enabled
+    }
+
+    fun toggleOledPreview(enabled: Boolean) {
+        showOledPreview = enabled
+        prefs.showOledPreview = enabled
+    }
+
+    fun toggleKaraokeSniffer(enabled: Boolean) {
+        karaokeSnifferEnabled = enabled
+        prefs.karaokeSnifferEnabled = enabled
+        if (enabled && !hasNotificationAccess()) {
+            showToast("Grant Notification Access for auto song detection")
+        }
+    }
+
+    fun toggleKaraoke(on: Boolean, title: String? = null) {
+        val params = mutableMapOf("type" to "karaoke", "on" to if (on) "1" else "0")
+        if (on && !title.isNullOrBlank()) params["title"] = title.take(20)
+        firePost("/api/action", params)
+    }
+
+    fun hasNotificationAccess(): Boolean =
+        MochiMediaListenerService.isPermissionGranted(getApplication())
+
+    fun openNotificationAccess() {
+        MochiMediaListenerService.openNotificationAccessSettings(getApplication())
     }
 
     private fun measureCloudLatency() {
@@ -622,6 +657,8 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun sendGaze(x: Float, y: Float, force: Boolean = false) {
+        liveGazeX = x.coerceIn(-1f, 1f)
+        liveGazeY = y.coerceIn(-1f, 1f)
         val now = System.currentTimeMillis()
         if (transportMode == TransportMode.CLOUD) {
             if (!force && now - lastGazeSentMs < 160L) return
@@ -657,6 +694,8 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
     fun centerGaze() {
         lastControlX = 0f
         lastControlY = 0f
+        liveGazeX = 0f
+        liveGazeY = 0f
         if (transportMode == TransportMode.CLOUD) {
             viewModelScope.launch {
                 cloudClient.publishCommand("gaze?center=1")

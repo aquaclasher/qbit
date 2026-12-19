@@ -82,7 +82,8 @@ enum class SpecialAnim : uint8_t {
     WATER_DRINK,
     WAKE_YAWN,
     BATT_LOW,
-    BATT_FULL
+    BATT_FULL,
+    KARAOKE
 };
 
 struct RenderExtras {

@@ -341,4 +341,95 @@ class MochiCloudClient(
         out.write(bytes.size and 0xFF)
         out.write(bytes)
     }
+
+    companion object {
+        /**
+         * Stateless one-shot TLS MQTT publish used by the zero-polling Song Sniffer
+         * when the app UI is closed and local Wi-Fi isn't reachable.
+         */
+        suspend fun publishOneShot(config: CloudConfig, cmdPayload: String): Boolean =
+            withContext(Dispatchers.IO) {
+                val host = config.host.trim()
+                val devId = config.deviceId.trim()
+                if (!config.enabled || host.isEmpty() || devId.isEmpty()) return@withContext false
+                var sock: SSLSocket? = null
+                try {
+                    val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
+                    val sslSock = factory.createSocket() as SSLSocket
+                    sock = sslSock
+                    sslSock.connect(InetSocketAddress(host, config.port), 5000)
+                    sslSock.soTimeout = 5000
+                    val params = sslSock.sslParameters
+                    if (Build.VERSION.SDK_INT >= 24) {
+                        params.serverNames = listOf(SNIHostName(host))
+                    }
+                    params.endpointIdentificationAlgorithm = "HTTPS"
+                    sslSock.sslParameters = params
+                    sslSock.startHandshake()
+
+                    val inp = DataInputStream(sslSock.inputStream)
+                    val out = sslSock.outputStream
+                    val hasUser = config.username.isNotEmpty()
+                    val hasPass = hasUser && config.password.isNotEmpty()
+                    var flags = 0x02
+                    if (hasUser) flags = flags or 0x80
+                    if (hasPass) flags = flags or 0x40
+                    val cidBytes = "qbit-snif-${(System.currentTimeMillis() and 0xFFFF).toString(16)}".toByteArray(Charsets.UTF_8)
+                    val uBytes = if (hasUser) config.username.toByteArray(Charsets.UTF_8) else ByteArray(0)
+                    val pBytes = if (hasPass) config.password.toByteArray(Charsets.UTF_8) else ByteArray(0)
+
+                    val cBody = ByteArrayOutputStream(64)
+                    cBody.write(byteArrayOf(0x00, 0x04, 'M'.code.toByte(), 'Q'.code.toByte(), 'T'.code.toByte(), 'T'.code.toByte(), 0x04, flags.toByte(), 0x00, 15))
+                    writeUtf8Static(cBody, cidBytes)
+                    if (hasUser) writeUtf8Static(cBody, uBytes)
+                    if (hasPass) writeUtf8Static(cBody, pBytes)
+                    val cBytes = cBody.toByteArray()
+                    val cFrame = ByteArrayOutputStream(cBytes.size + 5)
+                    cFrame.write(0x10)
+                    writeRemLenStatic(cFrame, cBytes.size)
+                    cFrame.write(cBytes)
+                    out.write(cFrame.toByteArray())
+                    out.flush()
+
+                    val hdr = inp.readUnsignedByte()
+                    val rem = inp.readUnsignedByte()
+                    if ((hdr and 0xF0) != 0x20 || rem < 2) return@withContext false
+                    inp.readUnsignedByte() // session present
+                    if (inp.readUnsignedByte() != 0) return@withContext false
+
+                    val tBytes = "qbit/$devId/cmd".toByteArray(Charsets.UTF_8)
+                    val bBytes = cmdPayload.toByteArray(Charsets.UTF_8)
+                    val vLen = 2 + tBytes.size + bBytes.size
+                    val pub = ByteArrayOutputStream(vLen + 5)
+                    pub.write(0x30)
+                    writeRemLenStatic(pub, vLen)
+                    writeUtf8Static(pub, tBytes)
+                    pub.write(bBytes)
+                    out.write(pub.toByteArray())
+                    out.write(byteArrayOf(0xE0.toByte(), 0x00)) // DISCONNECT
+                    out.flush()
+                    true
+                } catch (_: Exception) {
+                    false
+                } finally {
+                    runCatching { sock?.close() }
+                }
+            }
+
+        private fun writeRemLenStatic(out: ByteArrayOutputStream, lenIn: Int) {
+            var len = lenIn
+            do {
+                var digit = len % 128
+                len /= 128
+                if (len > 0) digit = digit or 128
+                out.write(digit)
+            } while (len > 0)
+        }
+
+        private fun writeUtf8Static(out: ByteArrayOutputStream, bytes: ByteArray) {
+            out.write((bytes.size ushr 8) and 0xFF)
+            out.write(bytes.size and 0xFF)
+            out.write(bytes)
+        }
+    }
 }

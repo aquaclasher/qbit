@@ -323,11 +323,42 @@ void EmotionEngine::triggerGentleWake() {
     feedStage_            = 0;
     pendingEmotionSwitch_ = false;
     specialAnim_          = SpecialAnim::WAKE_YAWN;
-    specialStage_         = 1;
+    specialStage_         = 1; // 1=stir(0..550), 2=yawn(550..1650), 3=groggy blink(1650..2150), 4=happy(2150..3100)
     specialStartMs_       = lastUpdateMs_;
-    specialUntilMs_       = lastUpdateMs_ + 1150UL;
+    specialUntilMs_       = lastUpdateMs_ + 550UL;
     applyEmotionDirect(EmotionID::SLEEPY);
-    showBannerText("YAAWN~", 1100, false);
+}
+
+void EmotionEngine::triggerKaraoke(bool on, const char* title) {
+    if (!on) {
+        if (specialAnim_ == SpecialAnim::KARAOKE) {
+            specialAnim_  = SpecialAnim::NONE;
+            specialStage_ = 0;
+            clearGaze();
+            setEmotion(EmotionID::IDLE);
+        }
+        return;
+    }
+    notifyInteraction();
+    macroActive_          = false;
+    reactionActive_       = false;
+    shakePendingDizzy_    = false;
+    angryAfterDizzy_      = false;
+    feedStage_            = 0;
+    pendingEmotionSwitch_ = false;
+    specialAnim_          = SpecialAnim::KARAOKE;
+    specialStage_         = 0;
+    specialStartMs_       = lastUpdateMs_;
+    specialUntilMs_       = lastUpdateMs_ + 3600UL;
+    setAutoDemo(false);
+    applyEmotionDirect(EmotionID::HAPPY);
+    if (title != nullptr && title[0] != '\0') {
+        char buf[BANNER_BUF_SIZE];
+        snprintf(buf, sizeof(buf), "~ %.20s", title);
+        showBannerText(buf, 3400, false);
+    } else {
+        showBannerText("LA LA LA~", 2200, false);
+    }
 }
 
 void EmotionEngine::triggerBatteryAnim(BatteryState state) {
@@ -436,10 +467,17 @@ void EmotionEngine::setWaterIntervalMin(uint16_t minutes) {
 
 void EmotionEngine::playMacro(uint8_t macroId) {
     notifyInteraction();
-    if (macroId > 3) macroId = 0;
+    if (macroId > 5) macroId = 0;
+    if (macroId == 0) {
+        triggerGentleWake();
+        return;
+    }
     reactionActive_       = false;
     shakePendingDizzy_    = false;
+    angryAfterDizzy_      = false;
     feedStage_            = 0;
+    specialAnim_          = SpecialAnim::NONE;
+    specialStage_         = 0;
     pendingEmotionSwitch_ = false;
     macroActive_          = true;
     macroId_              = macroId;
@@ -583,7 +621,7 @@ void EmotionEngine::advanceMacro(uint32_t nowMs) {
             }
             break;
 
-        default: // 3: Sus Scan
+        case 3: // Sus Scan
             if (macroStep_ == 0) {
                 applyEmotionDirect(EmotionID::SUS);
                 setGaze(-1.0f, 0.0f);
@@ -594,6 +632,47 @@ void EmotionEngine::advanceMacro(uint32_t nowMs) {
             } else {
                 triggerBlink();
                 clearGaze();
+                applyEmotionDirect(EmotionID::IDLE);
+                macroActive_      = false;
+                lastDemoSwitchMs_ = nowMs;
+            }
+            break;
+
+        case 4: // Cheer
+            if (macroStep_ == 0) {
+                applyEmotionDirect(EmotionID::HAPPY);
+                showBannerText("YAY!", 1000, false);
+                macroNextStepMs_ = nowMs + 1050UL;
+            } else if (macroStep_ == 1) {
+                applyEmotionDirect(EmotionID::LOVE);
+                showBannerText("WOOHOO!", 1100, false);
+                macroNextStepMs_ = nowMs + 1150UL;
+            } else if (macroStep_ == 2) {
+                applyEmotionDirect(EmotionID::WINK);
+                macroNextStepMs_ = nowMs + 1100UL;
+            } else {
+                applyEmotionDirect(EmotionID::IDLE);
+                macroActive_      = false;
+                lastDemoSwitchMs_ = nowMs;
+            }
+            break;
+
+        default: // 5: Peek
+            if (macroStep_ == 0) {
+                applyEmotionDirect(EmotionID::SHY);
+                setGaze(-1.0f, 0.25f);
+                showBannerText("PSST...", 900, true);
+                macroNextStepMs_ = nowMs + 950UL;
+            } else if (macroStep_ == 1) {
+                applyEmotionDirect(EmotionID::SURPRISED);
+                setGaze(1.0f, -0.25f);
+                macroNextStepMs_ = nowMs + 850UL;
+            } else if (macroStep_ == 2) {
+                clearGaze();
+                applyEmotionDirect(EmotionID::HAPPY);
+                showBannerText("BOO!", 1000, false);
+                macroNextStepMs_ = nowMs + 1150UL;
+            } else {
                 applyEmotionDirect(EmotionID::IDLE);
                 macroActive_      = false;
                 lastDemoSwitchMs_ = nowMs;
@@ -723,17 +802,38 @@ void EmotionEngine::update(uint32_t nowMs) {
         } else if (specialAnim_ == SpecialAnim::WAKE_YAWN) {
             if (static_cast<int32_t>(nowMs - specialUntilMs_) >= 0) {
                 if (specialStage_ == 1) {
+                    // Phase 2: Stretch upward & big yawn (550..1650ms)
                     specialStage_   = 2;
-                    specialUntilMs_ = nowMs + 1400UL;
-                    applyEmotionDirect(EmotionID::HAPPY);
+                    specialUntilMs_ = nowMs + 1100UL;
+                    showBannerText("YAAWN~", 1050, false);
+                } else if (specialStage_ == 2) {
+                    // Phase 3: Groggy open & slow double blink (1650..2250ms)
+                    specialStage_   = 3;
+                    specialUntilMs_ = nowMs + 600UL;
+                    applyEmotionDirect(EmotionID::IDLE);
                     triggerBlink();
                     doubleBlinkPending_ = true;
-                    showBannerText("MORNING!", 1300, false);
+                    headTiltDir_        = 1;
+                    headTiltUntilMs_    = nowMs + 700UL;
+                } else if (specialStage_ == 3) {
+                    // Phase 4: Bright cheerful morning wake (2250..3350ms)
+                    specialStage_   = 4;
+                    specialUntilMs_ = nowMs + 1100UL;
+                    headTiltDir_    = 0;
+                    applyEmotionDirect(EmotionID::HAPPY);
+                    showBannerText("MORNING!", 1050, false);
                 } else {
                     specialAnim_  = SpecialAnim::NONE;
                     specialStage_ = 0;
                     setEmotion(EmotionID::IDLE);
                 }
+            }
+        } else if (specialAnim_ == SpecialAnim::KARAOKE) {
+            // Alternate joyful singing squints and sparkly wide eyes on a gentle phrase loop
+            if (static_cast<int32_t>(nowMs - specialUntilMs_) >= 0) {
+                specialUntilMs_ = nowMs + 3400UL;
+                specialStage_   = static_cast<uint8_t>((specialStage_ + 1) & 0x01U);
+                applyEmotionDirect(specialStage_ == 0 ? EmotionID::HAPPY : EmotionID::IDLE);
             }
         } else if (specialAnim_ == SpecialAnim::BATT_LOW ||
                    specialAnim_ == SpecialAnim::BATT_FULL) {
@@ -1132,17 +1232,74 @@ void EmotionEngine::composeRenderEyes(uint32_t nowMs) {
         bobY = ((animPhaseMs_ >> 7) & 0x01) ? toFixed(1) : 0;
     }
 
-    if (specialAnim_ == SpecialAnim::BATT_FULL) {
+    if (specialAnim_ == SpecialAnim::WAKE_YAWN) {
+        uint16_t el = static_cast<uint16_t>(nowMs - specialStartMs_);
+        if (specialStage_ == 1) {
+            // Cozy stirring wiggle as lids start opening
+            int16_t wig = ((el >> 6) & 0x01) ? toFixed(1) : -toFixed(1);
+            renderEyes_.left.centerX  += wig;
+            renderEyes_.right.centerX += wig;
+            renderEyes_.left.topEyelidCover  = 110;
+            renderEyes_.right.topEyelidCover = 110;
+        } else if (specialStage_ == 2) {
+            // Stretch head upward & scrunch eyes tightly while yawning
+            uint16_t yp = (el > 550U) ? (el - 550U) : 0;
+            if (yp > 1100U) yp = 1100U;
+            int16_t lift = (yp < 550U)
+                               ? static_cast<int16_t>((yp * toFixed(5)) / 550U)
+                               : static_cast<int16_t>(((1100U - yp) * toFixed(5)) / 550U);
+            bobY -= lift;
+            renderEyes_.left.height  = toFixed(6);
+            renderEyes_.right.height = toFixed(6);
+            renderEyes_.left.width   = toFixed(28);
+            renderEyes_.right.width  = toFixed(28);
+            renderMouth_.centerY    -= lift / 2;
+        } else if (specialStage_ == 3) {
+            // Groggy half-open wake glance
+            renderEyes_.left.topEyelidCover  = 70;
+            renderEyes_.right.topEyelidCover = 70;
+        }
+    } else if (specialAnim_ == SpecialAnim::KARAOKE) {
+        // Rhythmic head-bop bounce & sway to the beat!
+        uint16_t bp = (animPhaseMs_ >> 2) & 0x3F;
+        int16_t bTri = (bp < 32) ? static_cast<int16_t>(bp) : static_cast<int16_t>(63 - bp);
+        bobY = -static_cast<int16_t>((bTri * 5) / 4);
+        int16_t sp = ((animPhaseMs_ >> 3) & 0x3F);
+        int16_t sTri = (sp < 32) ? static_cast<int16_t>(sp - 16) : static_cast<int16_t>(48 - sp);
+        int16_t sway = static_cast<int16_t>(sTri / 3);
+        renderEyes_.left.centerX  += sway;
+        renderEyes_.right.centerX += sway;
+        renderMouth_.centerX      += sway;
+        renderMouth_.centerY      += bobY / 2;
+    } else if (specialAnim_ == SpecialAnim::BATT_FULL) {
         // Excited rhythmic jump beside full battery icon
         uint16_t p  = (animPhaseMs_ >> 2) & 0x3F;
         int16_t tri = (p < 32) ? static_cast<int16_t>(p) : static_cast<int16_t>(63 - p);
         bobY -= static_cast<int16_t>((tri * 5) / 2);
     }
 
-    if (pomodoroActive_) {
-        // Shift face slightly down to give clean breathing room under top timer HUD
-        bobY += toFixed(3);
-        renderMouth_.centerY += toFixed(2);
+    if (pomodoroActive_ && specialAnim_ == SpecialAnim::NONE) {
+        // Widen both eyes into sleek digital timer lenses (keeping natural blink compression!)
+        renderEyes_.left.centerX  = toFixed(34);
+        renderEyes_.right.centerX = toFixed(94);
+        renderEyes_.left.centerY  = toFixed(27);
+        renderEyes_.right.centerY = toFixed(27);
+        renderEyes_.left.width    = toFixed(42);
+        renderEyes_.right.width   = toFixed(42);
+        if (currentEyes_.left.height > toFixed(28)) {
+            renderEyes_.left.height  = toFixed(42);
+            renderEyes_.right.height = toFixed(42);
+        }
+        renderEyes_.left.cornerRadius   = toFixed(9);
+        renderEyes_.right.cornerRadius  = toFixed(9);
+        renderEyes_.left.pupilOffsetX   = 0;
+        renderEyes_.right.pupilOffsetX  = 0;
+        renderEyes_.left.pupilOffsetY   = 0;
+        renderEyes_.right.pupilOffsetY  = 0;
+        renderEyes_.left.topEyelidSlope = 0;
+        renderEyes_.right.topEyelidSlope = 0;
+        renderMouth_.centerY            = toFixed(55);
+        bobY = static_cast<int16_t>(bobY / 2);
     }
 
     renderEyes_.left.centerY  += bobY;

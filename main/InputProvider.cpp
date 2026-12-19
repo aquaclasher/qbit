@@ -439,11 +439,16 @@ void InputProvider::pollTouch(EmotionEngine& engine,
     } else if (pressed) {
         if (tapSeqCount_ == 0) {
             if (!touchLongHandled_ && !petHoldActive_ && (nowMs - touchDownMs_ >= 450)) {
-                petHoldActive_    = true;
                 touchLongHandled_ = true;
-                lastPetRefreshMs_ = nowMs;
-                engine.triggerReaction(EmotionID::LOVE, 2200);
-                engine.showBannerText("PURR~", 1600);
+                if (engine.getEmotion() == EmotionID::SLEEPY) {
+                    petHoldActive_ = false;
+                    engine.triggerGentleWake();
+                } else {
+                    petHoldActive_    = true;
+                    lastPetRefreshMs_ = nowMs;
+                    engine.triggerReaction(EmotionID::LOVE, 2200);
+                    engine.showBannerText("PURR~", 1600);
+                }
             } else if (petHoldActive_ && (nowMs - lastPetRefreshMs_ >= 1100)) {
                 lastPetRefreshMs_ = nowMs;
                 engine.triggerReaction(EmotionID::LOVE, 1800);
@@ -480,11 +485,13 @@ void InputProvider::pollTouch(EmotionEngine& engine,
             engine.setAutoDemo(false);
             engine.nextEmotion();
         } else {
-            // Single-tap: contextual feed/hydrate/wake or configured touchMode_
+            // Single-tap: contextual feed/hydrate/wake/karaoke or configured touchMode_
             if (engine.isHungry()) {
                 engine.triggerFeed();
             } else if (engine.isThirsty()) {
                 engine.triggerDrink();
+            } else if (engine.isKaraoke()) {
+                engine.triggerKaraoke(false);
             } else if (engine.getEmotion() == EmotionID::SLEEPY) {
                 engine.triggerGentleWake();
             } else if (touchMode_ == TouchActionMode::CYCLE) {
