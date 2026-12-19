@@ -26,7 +26,7 @@ public:
         BATTERY = 2
     };
 
-    static constexpr uint8_t MAIN_COUNT  = 12;
+    static constexpr uint8_t MAIN_COUNT  = 13;
     static constexpr uint8_t GAMES_COUNT = 7;
 
     OledMenu();

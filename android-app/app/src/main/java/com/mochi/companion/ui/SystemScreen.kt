@@ -313,6 +313,24 @@ fun SystemScreen(vm: MochiViewModel) {
                         )
                     }
 
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { vm.replayTutorial() },
+                            enabled = vm.connected,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Replay Intro", fontSize = 12.sp) }
+                        OutlinedButton(
+                            onClick = { vm.armGiftFirstBoot() },
+                            enabled = vm.connected,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Arm Gift Boot", fontSize = 12.sp) }
+                    }
+                    Text(
+                        "Arm Gift Boot plays the unboxing intro on next power-on.",
+                        color = MochiMuted,
+                        fontSize = 11.sp
+                    )
+
                     if (vm.statsForNerds) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(

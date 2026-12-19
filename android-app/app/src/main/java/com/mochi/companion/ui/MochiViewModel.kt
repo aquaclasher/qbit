@@ -292,6 +292,12 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
         firePost("/api/action", params)
     }
 
+    fun replayTutorial() =
+        firePost("/api/action", mapOf("type" to "tutorial"), "Replaying QBit intro!")
+
+    fun armGiftFirstBoot() =
+        firePost("/api/action", mapOf("type" to "tutorial", "arm" to "1"), "Armed first-boot gift intro for next power-on!")
+
     fun hasNotificationAccess(): Boolean =
         MochiMediaListenerService.isPermissionGranted(getApplication())
 

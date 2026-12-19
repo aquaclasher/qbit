@@ -9,6 +9,7 @@
 #include "InputProvider.h"
 #include "MiniGames.h"
 #include "OledMenu.h"
+#include "TutorialEngine.h"
 
 #ifdef TARGET_ESP32_C3
 #include <WiFi.h>
@@ -23,8 +24,9 @@ static U8G2_SH1106_128X64_NONAME_F_HW_I2C display(U8G2_R0, U8X8_PIN_NONE);
 static EyeRenderer   renderer(display);
 static EmotionEngine engine;
 static InputProvider inputs;
-static MiniGames     games;
-static OledMenu      menu;
+static MiniGames      games;
+static OledMenu       menu;
+static TutorialEngine tutorial;
 
 #ifdef TARGET_ESP32_C3
 static BatteryMonitor battery;
@@ -72,6 +74,26 @@ static void handleExitClock() {
 #ifdef TARGET_ESP32_C3
     clockWeather.exit();
 #endif
+}
+
+static void handleTriggerTutorial(bool armOnly) {
+    menu.close();
+    games.exitToFace();
+#ifdef TARGET_ESP32_C3
+    clockWeather.exit();
+#endif
+    if (armOnly) {
+        tutorial.armFirstBoot();
+        engine.showBannerText("GIFT BOOT ARMED", 2400);
+    } else {
+        const char* bn =
+#ifdef TARGET_ESP32_C3
+            portal.getBotName();
+#else
+            "QBIT";
+#endif
+        tutorial.start(millis(), bn);
+    }
 }
 
 static void handleMenuSelect(uint32_t nowMs) {
@@ -201,6 +223,11 @@ static void handleMenuSelect(uint32_t nowMs) {
             menu.openBattery(nowMs);
             break;
 
+        case 11: // Replay Intro
+            menu.close();
+            handleTriggerTutorial(false);
+            break;
+
         default: // < Back
             menu.close();
             break;
@@ -248,19 +275,27 @@ void setup() {
 #ifdef TARGET_ESP32_C3
     battery.begin();
     portal.begin();
+    portal.setTutorialCallback(handleTriggerTutorial);
+    tutorial.begin(now, portal.getBotName());
+#else
+    tutorial.begin(now, "QBIT");
 #endif
     lastFrameMs = now;
 
     // Initial render
-    renderer.render(engine.getRenderEyes(),
-                    engine.getRenderMouth(),
-                    engine.getEmotion(),
-                    engine.getAnimPhaseMs(),
-                    engine.getBannerText(),
-                    engine.isWinkClosed(),
-                    engine.getBannerElapsedMs(),
-                    engine.getBannerRemainingMs(),
-                    engine.isBannerOnRight());
+    if (tutorial.isActive()) {
+        tutorial.updateAndRender(renderer.getDisplay(), now);
+    } else {
+        renderer.render(engine.getRenderEyes(),
+                        engine.getRenderMouth(),
+                        engine.getEmotion(),
+                        engine.getAnimPhaseMs(),
+                        engine.getBannerText(),
+                        engine.isWinkClosed(),
+                        engine.getBannerElapsedMs(),
+                        engine.getBannerRemainingMs(),
+                        engine.isBannerOnRight());
+    }
 }
 
 void loop() {
@@ -272,11 +307,24 @@ void loop() {
 #endif
 
     // Poll touch sensor (GPIO 3), MPU-6050 (GPIO 8/9 @ 400kHz), Serial, and Web/OTA
-    inputs.update(engine, games, menu.isOpen(), clockOn, TOUCH_CB, now);
+    if (tutorial.isActive()) {
+#ifdef TARGET_ESP32_C3
+        bool raw = (digitalRead(PIN_TOUCH) == HIGH);
+        bool pressed = TOUCH_ACTIVE_HIGH ? raw : !raw;
+#else
+        bool pressed = false;
+#endif
+        tutorial.updateTouch(pressed, now);
+    } else {
+        if (tutorial.consumeJustFinished()) {
+            engine.playMacro(4); // Cheer!
+        }
+        inputs.update(engine, games, menu.isOpen(), clockOn, TOUCH_CB, now);
+    }
 #ifdef TARGET_ESP32_C3
     battery.update(now);
     BatteryState bState = battery.getState();
-    if (games.getMode() == AppMode::FACE && !menu.isOpen() && !clockOn) {
+    if (!tutorial.isActive() && games.getMode() == AppMode::FACE && !menu.isOpen() && !clockOn) {
         if (bState == BatteryState::LOW_BATTERY &&
             (lastBattState != BatteryState::LOW_BATTERY ||
              static_cast<uint32_t>(now - lastLowBattAlertMs) >= 60000UL)) {
@@ -293,7 +341,9 @@ void loop() {
     // Fixed-interval ~33 FPS render tick
     if (now - lastFrameMs >= FRAME_INTERVAL_MS) {
         lastFrameMs = now;
-        if (menu.isOpen()) {
+        if (tutorial.isActive()) {
+            tutorial.updateAndRender(renderer.getDisplay(), now);
+        } else if (menu.isOpen()) {
             MenuStateView st{};
             st.living   = engine.isLivingMode();
             st.autoDemo = engine.isAutoDemo();

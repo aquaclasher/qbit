@@ -39,6 +39,7 @@ public:
     void setFlipAndSave(bool flipped);
     void setImuModeAndSave(ImuMode mode);
     bool calibrateAndSaveImu();
+    void setTutorialCallback(void (*cb)(bool armOnly)) { tutorialCb_ = cb; }
 
 private:
     struct ArgView;
@@ -89,6 +90,7 @@ private:
     uint32_t lastCloudStatusMs_;
     uint32_t nextCloudRetryMs_;
     uint32_t cloudRetryDelayMs_;
+    void     (*tutorialCb_)(bool armOnly);
 
     static constexpr uint8_t MAX_WIFI_SLOTS = 5;
 

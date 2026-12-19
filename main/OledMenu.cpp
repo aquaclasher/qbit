@@ -133,6 +133,9 @@ void OledMenu::formatItem(uint8_t idx, const MenuStateView& st, char* buf, size_
                 snprintf(buf, len, "Batt: Not Wired");
             }
             break;
+        case 11:
+            snprintf(buf, len, "Replay Intro");
+            break;
         default:
             snprintf(buf, len, "< Back");
             break;

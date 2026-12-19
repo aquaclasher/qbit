@@ -1,7 +1,7 @@
 package com.mochi.companion.ui
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -31,9 +31,14 @@ import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.sin
 
+private fun smoothStep(t: Float): Float {
+    val c = t.coerceIn(0f, 1f)
+    return c * c * (3f - 2f * c)
+}
+
 /**
- * Lightweight (~1.45s) pure-Canvas QBit hop-walk, curious look-around, blink & smile splash.
- * Zero bundled assets; tap anywhere to skip immediately.
+ * Smoothly paced (~2.6s) pure-Canvas QBit hop-walk, curious look-around, blink & smile splash.
+ * Uses LinearEasing on the master clock so every beat breathes cleanly; tap anywhere to skip.
  */
 @Composable
 fun QBitSplashOverlay(onFinished: () -> Unit) {
@@ -43,20 +48,18 @@ fun QBitSplashOverlay(onFinished: () -> Unit) {
     LaunchedEffect(Unit) {
         progress.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 1450, easing = FastOutSlowInEasing)
+            animationSpec = tween(durationMillis = 2600, easing = LinearEasing)
         )
-        delay(50L)
+        delay(80L)
         onFinished()
     }
 
     val p = progress.value
-    val fadeOut = if (p > 0.84f) ((1f - p) / 0.16f).coerceIn(0f, 1f) else 1f
-    val scaleOut = if (p > 0.84f) 1f + ((p - 0.84f) / 0.16f) * 0.12f else 1f
-    val titleAlpha = when {
-        p < 0.58f -> 0f
-        p < 0.72f -> (p - 0.58f) / 0.14f
-        else -> 1f
-    }
+    val fadeOut = if (p > 0.87f) ((1f - p) / 0.13f).coerceIn(0f, 1f) else 1f
+    val scaleOut = if (p > 0.87f) 1f + smoothStep((p - 0.87f) / 0.13f) * 0.10f else 1f
+    val titleProgress = ((p - 0.64f) / 0.12f).coerceIn(0f, 1f)
+    val titleAlpha = smoothStep(titleProgress)
+    val titleSlidePx = (1f - smoothStep(titleProgress)) * 12f
 
     Box(
         modifier = Modifier
@@ -78,40 +81,43 @@ fun QBitSplashOverlay(onFinished: () -> Unit) {
             val cx = size.width / 2f
             val cy = size.height / 2f - 12.dp.toPx()
 
-            // Phase 1 (0.00 -> 0.36): Hop-walk entrance + squash-and-stretch settle
-            val rise = (p / 0.36f).coerceIn(0f, 1f)
+            // Phase 1 (0.00 -> 0.30): Hop-walk entrance (3 gentle bounces)
+            val rise = (p / 0.30f).coerceIn(0f, 1f)
             val easeRise = 1f - (1f - rise) * (1f - rise) * (1f - rise)
-            val hop = if (p < 0.36f) -abs(sin(rise * Math.PI * 2.5)).toFloat() * 22.dp.toPx() else 0f
+            val hop = if (p < 0.30f) -abs(sin(rise * Math.PI * 3.0)).toFloat() * 20.dp.toPx() else 0f
             val headY = cy + (1f - easeRise) * 145.dp.toPx() + hop
 
-            val squash = when {
-                p in 0.34f..0.41f -> sin(((p - 0.34f) / 0.07f) * Math.PI).toFloat()
-                else -> 0f
+            // Phase 2 (0.29 -> 0.38): Smooth landing squash-and-stretch settle
+            val squash = if (p in 0.29f..0.38f) {
+                sin(((p - 0.29f) / 0.09f) * Math.PI).toFloat()
+            } else {
+                0f
             }
-            val visorW = 172.dp.toPx() * (1f + squash * 0.07f)
-            val visorH = 106.dp.toPx() * (1f - squash * 0.09f)
+            val visorW = 172.dp.toPx() * (1f + squash * 0.075f)
+            val visorH = 106.dp.toPx() * (1f - squash * 0.095f)
             val visorLeft = cx - visorW / 2f
             val visorTop = headY - visorH / 2f
 
             // Ground shadow
             val shadowScale = (0.45f + easeRise * 0.55f) * (1f + squash * 0.12f)
             drawOval(
-                color = MochiCyan.copy(alpha = 0.14f * easeRise),
+                color = MochiCyan.copy(alpha = 0.15f * easeRise),
                 topLeft = Offset(cx - 64.dp.toPx() * shadowScale, cy + 62.dp.toPx()),
                 size = Size(128.dp.toPx() * shadowScale, 16.dp.toPx())
             )
 
-            // Cute bobbing little feet while hopping up
-            if (p < 0.52f) {
-                val stride = if (p < 0.36f) sin(rise * Math.PI * 5.0).toFloat() * 6.dp.toPx() else 0f
+            // Cute bobbing little feet while hopping in
+            if (p < 0.44f) {
+                val stride = if (p < 0.30f) sin(rise * Math.PI * 6.0).toFloat() * 6.5.dp.toPx() else 0f
+                val footAlpha = if (p > 0.38f) ((0.44f - p) / 0.06f).coerceIn(0f, 1f) else 1f
                 drawRoundRect(
-                    color = MochiViolet.copy(alpha = 0.9f),
+                    color = MochiViolet.copy(alpha = 0.9f * footAlpha),
                     topLeft = Offset(cx - 38.dp.toPx(), visorTop + visorH + 3.dp.toPx() + stride),
                     size = Size(24.dp.toPx(), 10.dp.toPx()),
                     cornerRadius = CornerRadius(5.dp.toPx())
                 )
                 drawRoundRect(
-                    color = MochiViolet.copy(alpha = 0.9f),
+                    color = MochiViolet.copy(alpha = 0.9f * footAlpha),
                     topLeft = Offset(cx + 14.dp.toPx(), visorTop + visorH + 3.dp.toPx() - stride),
                     size = Size(24.dp.toPx(), 10.dp.toPx()),
                     cornerRadius = CornerRadius(5.dp.toPx())
@@ -132,22 +138,34 @@ fun QBitSplashOverlay(onFinished: () -> Unit) {
                 cornerRadius = CornerRadius(24.dp.toPx(), 24.dp.toPx())
             )
             drawRoundRect(
-                color = MochiCyan.copy(alpha = 0.6f),
+                color = MochiCyan.copy(alpha = 0.62f),
                 topLeft = Offset(visorLeft, visorTop),
                 size = Size(visorW, visorH),
                 cornerRadius = CornerRadius(24.dp.toPx(), 24.dp.toPx()),
                 style = Stroke(width = 2.dp.toPx())
             )
 
-            // Phase 2 (0.36 -> 0.56): Curious look left -> right dart
+            // Phase 3 (0.38 -> 0.57): Smoothly eased curious gaze left -> hold -> right -> center
+            val maxLook = 11.dp.toPx()
             val lookX = when {
-                p in 0.38f..0.46f -> -10.dp.toPx()
-                p in 0.46f..0.54f -> 10.dp.toPx()
+                p < 0.38f -> 0f
+                p < 0.43f -> -maxLook * smoothStep((p - 0.38f) / 0.05f)
+                p < 0.46f -> -maxLook
+                p < 0.51f -> -maxLook + (2f * maxLook) * smoothStep((p - 0.46f) / 0.05f)
+                p < 0.535f -> maxLook
+                p < 0.57f -> maxLook * (1f - smoothStep((p - 0.535f) / 0.035f))
                 else -> 0f
             }
-            // Phase 3 (0.56 -> 0.84): Blink -> joyful ^_^ smile + sparkles
-            val blinkScale = if (p in 0.55f..0.60f) 0.12f else 1f
-            val happySmile = p >= 0.61f
+
+            // Phase 4 (0.57 -> 0.64): Smooth sinusoidal blink
+            val blinkScale = if (p in 0.57f..0.64f) {
+                1f - 0.88f * sin(((p - 0.57f) / 0.07f) * Math.PI).toFloat()
+            } else {
+                1f
+            }
+
+            // Phase 5 (0.64 -> 0.87): Happy ^_^ smile + 4 rising sparkles + title held cleanly
+            val happySmile = p >= 0.64f
             val eyeW = 31.dp.toPx()
             val eyeH = (39.dp.toPx() * blinkScale).coerceAtLeast(4.dp.toPx())
             val eyeGap = 33.dp.toPx()
@@ -172,15 +190,17 @@ fun QBitSplashOverlay(onFinished: () -> Unit) {
                 }
                 drawPath(mPath, color = MochiViolet, style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round))
 
-                // Little celebration sparkles
-                val sp = ((p - 0.61f) / 0.23f).coerceIn(0f, 1f)
-                val spAlpha = (1f - sp * 0.5f)
-                listOf(
-                    Offset(visorLeft - 14.dp.toPx(), visorTop + 14.dp.toPx() - sp * 10.dp.toPx()),
-                    Offset(visorLeft + visorW + 14.dp.toPx(), visorTop + 18.dp.toPx() - sp * 12.dp.toPx()),
-                    Offset(visorLeft + visorW + 8.dp.toPx(), visorTop + visorH - 6.dp.toPx() - sp * 8.dp.toPx())
-                ).forEach { pt ->
-                    drawCircle(MochiCyan.copy(alpha = spAlpha), radius = 4.dp.toPx(), center = pt)
+                // 4 rising celebration sparkles (cyan + violet)
+                val sp = ((p - 0.64f) / 0.23f).coerceIn(0f, 1f)
+                val spAlpha = (1f - sp * 0.45f)
+                val sparkles = listOf(
+                    Triple(Offset(visorLeft - 14.dp.toPx(), visorTop + 14.dp.toPx() - sp * 14.dp.toPx()), 4.5.dp.toPx(), MochiCyan),
+                    Triple(Offset(visorLeft + visorW + 14.dp.toPx(), visorTop + 18.dp.toPx() - sp * 16.dp.toPx()), 4.2.dp.toPx(), MochiViolet),
+                    Triple(Offset(visorLeft + visorW + 8.dp.toPx(), visorTop + visorH - 6.dp.toPx() - sp * 12.dp.toPx()), 3.6.dp.toPx(), MochiCyan),
+                    Triple(Offset(visorLeft - 8.dp.toPx(), visorTop + visorH - 10.dp.toPx() - sp * 10.dp.toPx()), 3.4.dp.toPx(), MochiViolet)
+                )
+                sparkles.forEach { (pt, r, color) ->
+                    drawCircle(color.copy(alpha = spAlpha), radius = r, center = pt)
                 }
             } else {
                 listOf(leftEyeX, rightEyeX).forEach { ex ->
@@ -216,6 +236,9 @@ fun QBitSplashOverlay(onFinished: () -> Unit) {
             modifier = Modifier
                 .align(Alignment.Center)
                 .padding(top = 190.dp)
+                .graphicsLayer {
+                    translationY = titleSlidePx.dp.toPx()
+                }
         )
     }
 }

@@ -152,7 +152,8 @@ WebPortal::WebPortal(EmotionEngine& engine,
       cloudPort_(8883),
       lastCloudStatusMs_(0),
       nextCloudRetryMs_(0),
-      cloudRetryDelayMs_(5000UL) {
+      cloudRetryDelayMs_(5000UL),
+      tutorialCb_(nullptr) {
     snprintf(botName_, sizeof(botName_), "MOCHI");
     userName_[0]    = '\0';
     cloudHost_[0]   = '\0';
@@ -872,6 +873,12 @@ void WebPortal::executeCommand(const char* cmd,
             if (engine_.isLivingMode()) {
                 engine_.setAutoDemo(false);
             }
+        } else if (strcmp(buf, "tutorial") == 0) {
+            bool armOnly = args.get("arm", buf, sizeof(buf)) && (atoi(buf) != 0);
+            if (tutorialCb_ != nullptr) {
+                tutorialCb_(armOnly);
+            }
+            replyMsg = armOnly ? "gift boot armed" : "intro started";
         } else {
             httpCode = 400;
             replyMsg = "unknown action";
