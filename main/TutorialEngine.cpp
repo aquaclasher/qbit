@@ -16,7 +16,7 @@ constexpr uint32_t AWAKEN_MS           = 2200UL;
 constexpr uint32_t GREET_MS            = 2200UL;
 
 constexpr uint32_t HOLD_PET_MS         = 450UL;
-constexpr uint32_t HOLD_SKIP_MS        = 2500UL;
+constexpr uint32_t HOLD_SKIP_MS        = 8000UL;
 constexpr uint32_t DEBOUNCE_MIN_MS     = 35UL;
 constexpr uint32_t TAP_WINDOW_MS       = 360UL;
 constexpr uint32_t TAP4_FALLBACK_MS    = 7000UL;
@@ -200,7 +200,7 @@ void TutorialEngine::updateTouch(bool rawPressed, uint32_t nowMs) {
         lastActivityMs_ = nowMs;
     }
 
-    // Long skip-hold (>= 2.5s) exits tutorial cleanly from any interactive step
+    // Long skip-hold (>= 8.0s) exits tutorial cleanly from any interactive step
     if (rawPressed && !skipTriggered_ && (nowMs - pressDownMs_ >= HOLD_SKIP_MS)) {
         skipTriggered_ = true;
         holdHandled_   = true;

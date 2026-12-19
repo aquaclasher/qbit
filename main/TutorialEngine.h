@@ -4,14 +4,14 @@
 #include "Config.h"
 
 /**
- * First-Time Gift Unboxing Boot Sequence & Interactive Top-Touch Tutorial.
+ * New User Experience: First-Boot Intro Sequence & Interactive Top-Touch Tutorial.
  *
  * Persists completion in isolated NVS namespace "mochitut" (key "done").
  *  - Act 1 (BOOT_SPARK -> BOOT_AWAKEN -> BOOT_GREET): automatic ~5.6s cinematic
  *  - Act 2 (STEP_TAP1 -> STEP_HOLD -> STEP_TAP2 -> STEP_TAP4 -> STEP_MENU_TIP):
  *    animated UP arrow pointing straight at the top-mounted TTP223 touch pad,
  *    with QBit gazing up and celebrating every completed gesture.
- *  - Safety: 45s inactivity timeout and 2.5s skip-hold exit cleanly to Face.
+ *  - Safety: 45s inactivity timeout and 8s skip-hold exit cleanly to Face.
  */
 class TutorialEngine {
 public:

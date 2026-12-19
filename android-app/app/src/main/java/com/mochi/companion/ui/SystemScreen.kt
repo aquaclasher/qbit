@@ -320,13 +320,13 @@ fun SystemScreen(vm: MochiViewModel) {
                             modifier = Modifier.weight(1f)
                         ) { Text("Replay Intro", fontSize = 12.sp) }
                         OutlinedButton(
-                            onClick = { vm.armGiftFirstBoot() },
+                            onClick = { vm.armFirstBootIntro() },
                             enabled = vm.connected,
                             modifier = Modifier.weight(1f)
-                        ) { Text("Arm Gift Boot", fontSize = 12.sp) }
+                        ) { Text("Reset First Boot", fontSize = 12.sp) }
                     }
                     Text(
-                        "Arm Gift Boot plays the unboxing intro on next power-on.",
+                        "Reset First Boot plays the New User Experience on next power-on.",
                         color = MochiMuted,
                         fontSize = 11.sp
                     )

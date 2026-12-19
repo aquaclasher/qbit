@@ -84,7 +84,7 @@ static void handleTriggerTutorial(bool armOnly) {
 #endif
     if (armOnly) {
         tutorial.armFirstBoot();
-        engine.showBannerText("GIFT BOOT ARMED", 2400);
+        engine.showBannerText("FIRST BOOT ARMED", 2400);
     } else {
         const char* bn =
 #ifdef TARGET_ESP32_C3

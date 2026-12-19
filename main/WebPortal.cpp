@@ -878,7 +878,7 @@ void WebPortal::executeCommand(const char* cmd,
             if (tutorialCb_ != nullptr) {
                 tutorialCb_(armOnly);
             }
-            replyMsg = armOnly ? "gift boot armed" : "intro started";
+            replyMsg = armOnly ? "first boot armed" : "intro started";
         } else {
             httpCode = 400;
             replyMsg = "unknown action";
