@@ -24,11 +24,12 @@ public:
               ClockWeather& clockWeather,
               BatteryMonitor& battery);
 
-    void begin();
+    void begin(bool deferWifiForIntro = false);
     void update(uint32_t nowMs);
 
-    void setWifiEnabled(bool enabled, bool savePref = true);
+    void setWifiEnabled(bool enabled, bool savePref = true, bool silentScreen = false);
     bool isWifiEnabled() const { return wifiEnabled_; }
+    bool isApMode() const { return isApMode_; }
 
     const char* getBotName() const { return botName_; }
     const char* getUserName() const { return userName_; }
@@ -99,8 +100,8 @@ private:
     void migrateLegacyWifi();
     bool addOrUpdateWifiSlot(const String& ssid, const String& pass);
     bool deleteWifiSlot(uint8_t idx);
-    void startWifiStack();
-    void stopWifiStack();
+    void startWifiStack(bool silentScreen = false);
+    void stopWifiStack(bool silentScreen = false);
     void setupRoutes();
     void setupArduinoOta();
     void markClientActive(uint32_t nowMs);

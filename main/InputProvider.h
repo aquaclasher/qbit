@@ -19,6 +19,7 @@ public:
     InputProvider();
 
     void begin();
+    void resetTouchState(bool currentlyPressed);
     void update(EmotionEngine& engine,
                 MiniGames& games,
                 bool menuOpen,

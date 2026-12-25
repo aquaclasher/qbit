@@ -12,21 +12,58 @@ constexpr const char* NVS_NS           = "mochitut";
 constexpr const char* NVS_KEY_DONE     = "done";
 
 constexpr uint32_t SPARK_MS            = 1200UL;
-constexpr uint32_t AWAKEN_MS           = 2200UL;
-constexpr uint32_t GREET_MS            = 2200UL;
+constexpr uint32_t AWAKEN_MS           = 2000UL;
+constexpr uint32_t GREET_MS            = 2000UL;
 
-constexpr uint32_t HOLD_PET_MS         = 450UL;
-constexpr uint32_t HOLD_SKIP_MS        = 8000UL;
-constexpr uint32_t DEBOUNCE_MIN_MS     = 35UL;
-constexpr uint32_t TAP_WINDOW_MS       = 360UL;
-constexpr uint32_t TAP4_FALLBACK_MS    = 7000UL;
-constexpr uint32_t INACTIVITY_TIMEOUT  = 45000UL;
+constexpr uint32_t DEBOUNCE_RISE_MS    = 25UL;
+constexpr uint32_t DEBOUNCE_FALL_MS    = 45UL;   // Tolerates capacitive rubbing/petting flicker
+constexpr uint32_t SHORT_TAP_MAX_MS    = 420UL;
+constexpr uint32_t HOLD_ACTION_MS      = 500UL;
+constexpr uint32_t HOLD_SKIP_MS        = 8000UL; // Long 8s hold prevents accidental skip while petting
+constexpr uint32_t SKIP_BAR_SHOW_MS    = 3500UL;
+constexpr uint32_t TAP_WINDOW_MS       = 480UL;
+constexpr uint32_t MENU_OPEN_WAIT_MS   = 1800UL; // Generous window after 1st tap to lift & hold
+constexpr uint32_t TAP4_FALLBACK_MS    = 10000UL;
+constexpr uint32_t INACTIVITY_TIMEOUT  = 60000UL;
 constexpr float    PI_F                = 3.1415926f;
 
 int16_t clampI16(int16_t v, int16_t lo, int16_t hi) {
     if (v < lo) return lo;
     if (v > hi) return hi;
     return v;
+}
+
+const char* tourTitle(uint8_t idx) {
+    switch (idx) {
+        case 0:  return "Mode: Living";
+        case 1:  return "Feed QBit";
+        case 2:  return "IMU & Calib";
+        case 3:  return "Games & Clock";
+        case 4:  return "Bright & Batt";
+        default: return "> Next: Wi-Fi";
+    }
+}
+
+const char* tourDesc(uint8_t idx) {
+    switch (idx) {
+        case 0:  return "Auto moods & idle life";
+        case 1:  return "Snack & eating anims";
+        case 2:  return "Tilt, desk & calibrate";
+        case 3:  return "6 games + NTP weather";
+        case 4:  return "OLED, flip & battery";
+        default: return "Hold top to continue!";
+    }
+}
+
+const char* tourPreview(uint8_t idx) {
+    switch (idx) {
+        case 0:  return "LIVING / DEMO / STILL";
+        case 1:  return "NOM NOM! SNACK TIME";
+        case 2:  return "AUTO / DESK / KEY";
+        case 3:  return "4X GAMES, CLOCK IN MENU";
+        case 4:  return "LOW/MED/HI + BATT INFO";
+        default: return "LET'S TURN ON WI-FI!";
+    }
 }
 } // namespace
 
@@ -39,16 +76,36 @@ TutorialEngine::TutorialEngine()
       lastActivityMs_(0),
       celebDurationMs_(1100UL),
       celebStyle_(0),
+      hintUntilMs_(0),
+      rawCandState_(false),
+      rawCandSinceMs_(0),
+      stablePressed_(false),
       waitRelease_(false),
-      lastPressed_(false),
       holdHandled_(false),
       skipTriggered_(false),
       pressDownMs_(0),
       lastReleaseMs_(0),
-      tapCount_(0) {
-    celebTitle_[0] = '\0';
+      tapCount_(0),
+      tourCursor_(0),
+      tourVisitedMask_(0),
+      tourPreviewUntilMs_(0),
+      pendingWifiEnable_(false),
+      enableWifiFn_(nullptr),
+      isWifiOnFn_(nullptr),
+      isApModeFn_(nullptr) {
+    celebTitle_[0]     = '\0';
+    hintMsg_[0]        = '\0';
+    tourPreviewMsg_[0] = '\0';
     strncpy(botName_, "QBIT", sizeof(botName_));
     botName_[sizeof(botName_) - 1] = '\0';
+}
+
+void TutorialEngine::setWifiCallbacks(void (*enableWifiFn)(),
+                                      bool (*isWifiOnFn)(),
+                                      bool (*isApModeFn)()) {
+    enableWifiFn_ = enableWifiFn;
+    isWifiOnFn_   = isWifiOnFn;
+    isApModeFn_   = isApModeFn;
 }
 
 void TutorialEngine::loadBotName(const char* name) {
@@ -102,6 +159,10 @@ void TutorialEngine::writeDoneFlag(bool done) {
 #endif
 }
 
+bool TutorialEngine::isFirstBootPending() const {
+    return !readDoneFlag();
+}
+
 void TutorialEngine::begin(uint32_t nowMs, const char* botName) {
     loadBotName(botName);
     if (!readDoneFlag()) {
@@ -111,16 +172,25 @@ void TutorialEngine::begin(uint32_t nowMs, const char* botName) {
 
 void TutorialEngine::start(uint32_t nowMs, const char* botName) {
     loadBotName(botName);
-    active_         = true;
-    justFinished_   = false;
-    waitRelease_    = false;
-    lastPressed_    = false;
-    holdHandled_    = false;
-    skipTriggered_  = false;
-    pressDownMs_    = nowMs;
-    lastReleaseMs_  = nowMs;
-    tapCount_       = 0;
-    lastActivityMs_ = nowMs;
+    active_             = true;
+    justFinished_       = false;
+    pendingWifiEnable_  = false;
+    rawCandState_       = false;
+    rawCandSinceMs_     = nowMs;
+    stablePressed_      = false;
+    waitRelease_        = false;
+    holdHandled_        = false;
+    skipTriggered_      = false;
+    pressDownMs_        = nowMs;
+    lastReleaseMs_      = nowMs;
+    tapCount_           = 0;
+    hintMsg_[0]         = '\0';
+    hintUntilMs_        = 0;
+    tourCursor_         = 0;
+    tourVisitedMask_    = 0x01;
+    tourPreviewMsg_[0]  = '\0';
+    tourPreviewUntilMs_ = 0;
+    lastActivityMs_     = nowMs;
     enterStage(Stage::BOOT_SPARK, nowMs);
 }
 
@@ -134,14 +204,39 @@ bool TutorialEngine::consumeJustFinished() {
     return true;
 }
 
+uint8_t TutorialEngine::countVisitedBits(uint8_t mask) const {
+    uint8_t c = 0;
+    for (uint8_t i = 0; i < TOUR_ITEM_COUNT; ++i) {
+        if ((mask >> i) & 1U) ++c;
+    }
+    return c;
+}
+
+void TutorialEngine::showHint(const char* msg, uint32_t nowMs, uint32_t durMs) {
+    strncpy(hintMsg_, msg, sizeof(hintMsg_) - 1);
+    hintMsg_[sizeof(hintMsg_) - 1] = '\0';
+    hintUntilMs_ = nowMs + durMs;
+}
+
 void TutorialEngine::enterStage(Stage s, uint32_t nowMs) {
-    stage_          = s;
-    stageStartMs_   = nowMs;
-    lastActivityMs_ = nowMs;
-    tapCount_       = 0;
-    holdHandled_    = false;
-    if (lastPressed_) {
+    stage_              = s;
+    stageStartMs_       = nowMs;
+    lastActivityMs_     = nowMs;
+    tapCount_           = 0;
+    holdHandled_        = false;
+    skipTriggered_      = false;
+    hintMsg_[0]         = '\0';
+    hintUntilMs_        = 0;
+    if (s == Stage::STEP_MENU_TOUR) {
+        tourCursor_         = 0;
+        tourVisitedMask_    = 0x01;
+        tourPreviewMsg_[0]  = '\0';
+        tourPreviewUntilMs_ = 0;
+    }
+    if (stablePressed_) {
         waitRelease_ = true;
+    } else {
+        waitRelease_ = false;
     }
 }
 
@@ -156,6 +251,7 @@ void TutorialEngine::celebrate(const char* msg, uint8_t style, Stage next, uint3
 
 void TutorialEngine::finish(bool celebrateDone, uint32_t nowMs) {
     writeDoneFlag(true);
+    pendingWifiEnable_ = false;
     if (celebrateDone) {
         enterStage(Stage::DONE_CELEB, nowMs);
     } else {
@@ -166,17 +262,28 @@ void TutorialEngine::finish(bool celebrateDone, uint32_t nowMs) {
 }
 
 void TutorialEngine::updateTouch(bool rawPressed, uint32_t nowMs) {
-    if (!active_) return;
+    if (!active_ || pendingWifiEnable_) return;
 
-    // Track press edges cleanly
-    bool rising  = (!lastPressed_ && rawPressed);
-    bool falling = (lastPressed_ && !rawPressed);
+    // Dual-edge software debounce (25ms rise, 45ms fall so rubbing never drops a hold)
+    if (rawPressed != rawCandState_) {
+        rawCandState_   = rawPressed;
+        rawCandSinceMs_ = nowMs;
+    }
+    bool rising  = false;
+    bool falling = false;
+    if (rawCandState_ != stablePressed_) {
+        uint32_t reqMs = rawCandState_ ? DEBOUNCE_RISE_MS : DEBOUNCE_FALL_MS;
+        if (static_cast<uint32_t>(nowMs - rawCandSinceMs_) >= reqMs) {
+            stablePressed_ = rawCandState_;
+            if (stablePressed_) rising = true;
+            else falling = true;
+        }
+    }
 
     // Ignore touches during automatic cinematic boot / celebration playback
     if (stage_ == Stage::BOOT_SPARK || stage_ == Stage::BOOT_AWAKEN ||
         stage_ == Stage::BOOT_GREET || stage_ == Stage::CELEB ||
         stage_ == Stage::DONE_CELEB) {
-        lastPressed_ = rawPressed;
         if (falling) {
             waitRelease_ = false;
         }
@@ -184,7 +291,6 @@ void TutorialEngine::updateTouch(bool rawPressed, uint32_t nowMs) {
     }
 
     if (waitRelease_) {
-        lastPressed_ = rawPressed;
         if (falling) {
             waitRelease_ = false;
             holdHandled_ = false;
@@ -200,68 +306,158 @@ void TutorialEngine::updateTouch(bool rawPressed, uint32_t nowMs) {
         lastActivityMs_ = nowMs;
     }
 
-    // Long skip-hold (>= 8.0s) exits tutorial cleanly from any interactive step
-    if (rawPressed && !skipTriggered_ && (nowMs - pressDownMs_ >= HOLD_SKIP_MS)) {
+    uint32_t heldMs = stablePressed_ ? static_cast<uint32_t>(nowMs - pressDownMs_) : 0UL;
+
+    // Long skip-hold (>= 8.0s) exits cleanly from any interactive step
+    if (stablePressed_ && !skipTriggered_ && heldMs >= HOLD_SKIP_MS) {
         skipTriggered_ = true;
         holdHandled_   = true;
-        lastPressed_   = rawPressed;
         finish(false, nowMs);
         return;
     }
 
-    // Hold-to-pet detection
-    if (rawPressed && !holdHandled_ && (nowMs - pressDownMs_ >= HOLD_PET_MS)) {
-        if (stage_ == Stage::STEP_HOLD) {
-            holdHandled_ = true;
-            tapCount_    = 0;
-            celebrate("PURR~ <3", 1, Stage::STEP_TAP2, 1250UL, nowMs);
-            lastPressed_ = rawPressed;
-            return;
-        }
-        if (stage_ == Stage::STEP_MENU_TIP) {
-            holdHandled_ = true;
-            tapCount_    = 0;
-            finish(true, nowMs);
-            lastPressed_ = rawPressed;
-            return;
+    // Hold gesture handling (direct hold OR tap-release-hold depending on stage)
+    if (stablePressed_ && !holdHandled_ && heldMs >= HOLD_ACTION_MS) {
+        switch (stage_) {
+            case Stage::STEP_HOLD:
+                // Direct hold works immediately — zero prior tap needed!
+                if (tapCount_ == 0) {
+                    holdHandled_ = true;
+                    tapCount_    = 0;
+                    celebrate("PURR~ <3", 1, Stage::STEP_TAP2, 1250UL, nowMs);
+                    return;
+                }
+                break;
+
+            case Stage::STEP_MENU_OPEN:
+                if (tapCount_ >= 1) {
+                    // Authentic Tap -> Release -> Hold gesture!
+                    holdHandled_ = true;
+                    tapCount_    = 0;
+                    celebrate("MENU OPENED!", 0, Stage::STEP_MENU_TOUR, 1100UL, nowMs);
+                    return;
+                } else {
+                    // Gentle guidance if they held straight away
+                    holdHandled_ = true;
+                    showHint("TAP 1ST, THEN HOLD!", nowMs, 1500UL);
+                    return;
+                }
+
+            case Stage::STEP_MENU_TOUR:
+                holdHandled_ = true;
+                tapCount_    = 0;
+                if (tourCursor_ == TOUR_ITEM_COUNT - 1 || countVisitedBits(tourVisitedMask_) >= 4) {
+                    celebrate("MENU MASTER!", 3, Stage::STEP_WIFI_ON, 1150UL, nowMs);
+                } else {
+                    strncpy(tourPreviewMsg_, tourPreview(tourCursor_), sizeof(tourPreviewMsg_) - 1);
+                    tourPreviewMsg_[sizeof(tourPreviewMsg_) - 1] = '\0';
+                    tourPreviewUntilMs_ = nowMs + 1400UL;
+                    tourCursor_ = static_cast<uint8_t>((tourCursor_ + 1U) % TOUR_ITEM_COUNT);
+                    tourVisitedMask_ |= static_cast<uint8_t>(1U << tourCursor_);
+                }
+                return;
+
+            case Stage::STEP_SCAN_QR:
+                holdHandled_ = true;
+                tapCount_    = 0;
+                finish(true, nowMs);
+                return;
+
+            case Stage::STEP_TAP1:
+                holdHandled_ = true;
+                tapCount_    = 0;
+                showHint("QUICK TAP! NOT HOLD", nowMs);
+                return;
+
+            case Stage::STEP_TAP2:
+            case Stage::STEP_TAP4:
+            case Stage::STEP_WIFI_ON:
+                holdHandled_ = true;
+                tapCount_    = 0;
+                showHint("QUICK TAPS!", nowMs);
+                return;
+
+            default:
+                break;
         }
     }
 
+    // Short tap release handling
     if (falling && !holdHandled_) {
-        uint32_t heldMs = nowMs - pressDownMs_;
-        if (heldMs >= DEBOUNCE_MIN_MS) {
+        uint32_t pressDur = static_cast<uint32_t>(nowMs - pressDownMs_);
+        if (pressDur <= SHORT_TAP_MAX_MS) {
             lastActivityMs_ = nowMs;
             ++tapCount_;
             lastReleaseMs_ = nowMs;
 
-            // Fast immediate triggers for clear feedback
             if (stage_ == Stage::STEP_TAP1 && tapCount_ >= 1) {
                 tapCount_ = 0;
                 celebrate("NICE! 1X = ACT", 0, Stage::STEP_HOLD, 1100UL, nowMs);
-            } else if (stage_ == Stage::STEP_TAP2 && tapCount_ >= 2) {
+                return;
+            }
+            if (stage_ == Stage::STEP_HOLD) {
+                // Short tap while on Pet step -> nudge user to hold instead
                 tapCount_ = 0;
-                celebrate("AWESOME!", 2, Stage::STEP_TAP4, 1100UL, nowMs);
-            } else if (stage_ == Stage::STEP_TAP4 && tapCount_ >= 4) {
+                showHint("HOLD IT DOWN!", nowMs);
+                return;
+            }
+            if (stage_ == Stage::STEP_TAP2 && tapCount_ >= 2) {
                 tapCount_ = 0;
-                celebrate("PLAY TIME!", 3, Stage::STEP_MENU_TIP, 1150UL, nowMs);
-            } else if (stage_ == Stage::STEP_MENU_TIP && tapCount_ >= 1) {
+                celebrate("MOOD CHANGED!", 2, Stage::STEP_TAP4, 1100UL, nowMs);
+                return;
+            }
+            if (stage_ == Stage::STEP_TAP4 && tapCount_ >= 4) {
+                tapCount_ = 0;
+                celebrate("6 MINI GAMES!", 3, Stage::STEP_MENU_OPEN, 1150UL, nowMs);
+                return;
+            }
+            if (stage_ == Stage::STEP_MENU_OPEN) {
+                // Keep tapCount_ == 1 armed for Tap -> Release -> Hold
+                if (tapCount_ > 1) {
+                    tapCount_ = 1;
+                }
+                showHint("NOW HOLD TOP!", nowMs, MENU_OPEN_WAIT_MS);
+                return;
+            }
+            if (stage_ == Stage::STEP_MENU_TOUR && tapCount_ >= 2) {
+                // 2x tap = UP (circular), matching real OLED menu!
+                tapCount_ = 0;
+                tourCursor_ = (tourCursor_ == 0)
+                                  ? static_cast<uint8_t>(TOUR_ITEM_COUNT - 1)
+                                  : static_cast<uint8_t>(tourCursor_ - 1U);
+                tourVisitedMask_ |= static_cast<uint8_t>(1U << tourCursor_);
+                return;
+            }
+            if (stage_ == Stage::STEP_WIFI_ON && tapCount_ >= 3) {
+                tapCount_ = 0;
+                pendingWifiEnable_ = true; // Rendered cleanly in updateAndRender()
+                return;
+            }
+            if (stage_ == Stage::STEP_SCAN_QR && tapCount_ >= 1) {
                 tapCount_ = 0;
                 finish(true, nowMs);
+                return;
             }
         }
     }
 
-    // Fallback tap resolution after TAP_WINDOW_MS (lets user advance STEP_TAP4 after 7s)
-    if (!rawPressed && tapCount_ > 0 && (nowMs - lastReleaseMs_ >= TAP_WINDOW_MS)) {
-        if (stage_ == Stage::STEP_TAP4 && (nowMs - stageStartMs_ >= TAP4_FALLBACK_MS)) {
-            tapCount_ = 0;
-            celebrate("PLAY TIME!", 3, Stage::STEP_MENU_TIP, 1150UL, nowMs);
-        } else {
+    // Resolve pending multi-tap sequence once window expires
+    if (!stablePressed_ && tapCount_ > 0) {
+        uint32_t waitMs = (stage_ == Stage::STEP_MENU_OPEN) ? MENU_OPEN_WAIT_MS : TAP_WINDOW_MS;
+        if (static_cast<uint32_t>(nowMs - lastReleaseMs_) >= waitMs) {
+            if (stage_ == Stage::STEP_MENU_TOUR && tapCount_ == 1) {
+                // 1x tap = DOWN (circular), matching real OLED menu!
+                tourCursor_ = static_cast<uint8_t>((tourCursor_ + 1U) % TOUR_ITEM_COUNT);
+                tourVisitedMask_ |= static_cast<uint8_t>(1U << tourCursor_);
+            } else if (stage_ == Stage::STEP_TAP4 &&
+                       static_cast<uint32_t>(nowMs - stageStartMs_) >= TAP4_FALLBACK_MS) {
+                tapCount_ = 0;
+                celebrate("6 MINI GAMES!", 3, Stage::STEP_MENU_OPEN, 1150UL, nowMs);
+                return;
+            }
             tapCount_ = 0;
         }
     }
-
-    lastPressed_ = rawPressed;
 }
 
 void TutorialEngine::drawCenteredStr(U8G2& display, int16_t y, const char* s) const {
@@ -291,15 +487,13 @@ void TutorialEngine::drawSparkle(U8G2& display, int16_t cx, int16_t cy, int16_t 
 }
 
 void TutorialEngine::drawTopArrow(U8G2& display, uint32_t tMs, bool pulseHalo) const {
-    // Bouncing upward arrow pointing directly to the physical TTP223 pad on top
-    float wave = sinf(static_cast<float>(tMs) * 0.0085f);
-    int16_t bob = static_cast<int16_t>(wave * 2.5f);
+    float   wave = sinf(static_cast<float>(tMs) * 0.0085f);
+    int16_t bob  = static_cast<int16_t>(wave * 2.5f);
     int16_t tipY = static_cast<int16_t>(3 + bob);
     if (tipY < 1) tipY = 1;
 
-    // Concentric expanding ripple rings near top edge
     uint8_t phase = static_cast<uint8_t>((tMs / 35UL) % 18UL);
-    int16_t rx1 = static_cast<int16_t>(10 + phase * 2);
+    int16_t rx1   = static_cast<int16_t>(10 + phase * 2);
     if (rx1 <= 46) {
         display.drawHLine(64 - rx1, 0, rx1 * 2);
     }
@@ -308,16 +502,52 @@ void TutorialEngine::drawTopArrow(U8G2& display, uint32_t tMs, bool pulseHalo) c
         display.drawHLine(64 - hr, 1, hr * 2);
     }
 
-    // Crisp filled upward arrow + stem
     display.drawTriangle(64, tipY, 56, tipY + 7, 72, tipY + 7);
     display.drawBox(62, tipY + 7, 5, 6);
 
-    // Subtle flanking dots suggesting touch pad position
-    int16_t dotAlpha = (phase < 9) ? 1 : 0;
-    if (dotAlpha) {
+    if (phase < 9) {
         display.drawDisc(44, 5, 1);
         display.drawDisc(84, 5, 1);
     }
+}
+
+void TutorialEngine::drawWifiIcon(U8G2& display, int16_t cx, int16_t cy, bool lit, uint32_t tMs) const {
+    uint8_t wave = static_cast<uint8_t>((tMs / 320UL) % 4UL);
+    display.drawDisc(cx, cy + 7, 2);
+    if (lit || wave >= 1) display.drawCircle(cx, cy + 7, 6, U8G2_DRAW_UPPER_LEFT | U8G2_DRAW_UPPER_RIGHT);
+    if (lit || wave >= 2) display.drawCircle(cx, cy + 7, 11, U8G2_DRAW_UPPER_LEFT | U8G2_DRAW_UPPER_RIGHT);
+    if (lit || wave >= 3) display.drawCircle(cx, cy + 7, 16, U8G2_DRAW_UPPER_LEFT | U8G2_DRAW_UPPER_RIGHT);
+}
+
+void TutorialEngine::drawQrGraphic(U8G2& display, int16_t x, int16_t y) const {
+    // Crisp 34x34 stylized QR icon with white quiet frame
+    display.drawRBox(x - 2, y - 2, 34, 34, 2);
+    display.setDrawColor(0);
+    display.drawBox(x, y, 30, 30);
+    display.setDrawColor(1);
+
+    // Three finder squares
+    display.drawFrame(x + 2, y + 2, 9, 9);
+    display.drawBox(x + 4, y + 4, 5, 5);
+    display.drawFrame(x + 19, y + 2, 9, 9);
+    display.drawBox(x + 21, y + 4, 5, 5);
+    display.drawFrame(x + 2, y + 19, 9, 9);
+    display.drawBox(x + 4, y + 21, 5, 5);
+
+    // Timing & data dots
+    display.drawBox(x + 13, y + 4, 3, 2);
+    display.drawBox(x + 14, y + 8, 2, 3);
+    display.drawBox(x + 4, y + 13, 3, 3);
+    display.drawBox(x + 9, y + 14, 4, 2);
+    display.drawBox(x + 15, y + 13, 4, 4);
+    display.drawBox(x + 22, y + 13, 2, 3);
+    display.drawBox(x + 26, y + 14, 2, 4);
+    display.drawBox(x + 13, y + 20, 3, 3);
+    display.drawBox(x + 18, y + 19, 3, 2);
+    display.drawBox(x + 23, y + 19, 4, 3);
+    display.drawBox(x + 14, y + 25, 4, 3);
+    display.drawBox(x + 20, y + 24, 3, 4);
+    display.drawBox(x + 25, y + 25, 3, 3);
 }
 
 void TutorialEngine::drawHappyArcs(U8G2& display, int16_t eyeY) const {
@@ -352,12 +582,26 @@ void TutorialEngine::drawOpenEyes(U8G2& display,
         display.drawRBox(ex, ey, eyeW, eyeH, rad);
         if (eyeH >= 12) {
             display.setDrawColor(0);
-            int16_t shineX = static_cast<int16_t>(ex + eyeW / 4 + 1);
-            int16_t shineY = static_cast<int16_t>(ey + eyeH / 4 + 1);
-            display.drawDisc(shineX, shineY, 2);
+            display.drawDisc(static_cast<int16_t>(ex + eyeW / 4 + 1),
+                             static_cast<int16_t>(ey + eyeH / 4 + 1),
+                             2);
             display.setDrawColor(1);
         }
     }
+}
+
+void TutorialEngine::drawSkipOverlayBar(U8G2& display, uint32_t heldMs) const {
+    if (heldMs < SKIP_BAR_SHOW_MS) return;
+    int16_t pct = clampI16(
+        static_cast<int16_t>(((heldMs - SKIP_BAR_SHOW_MS) * 100UL) / (HOLD_SKIP_MS - SKIP_BAR_SHOW_MS)),
+        0, 100);
+    display.drawRBox(14, 18, 100, 16, 3);
+    display.setDrawColor(0);
+    display.setFont(u8g2_font_4x6_tf);
+    drawCenteredStr(display, 25, "KEEP HOLDING TO SKIP");
+    display.drawFrame(20, 27, 88, 4);
+    display.drawBox(21, 28, static_cast<int16_t>((86 * pct) / 100), 2);
+    display.setDrawColor(1);
 }
 
 void TutorialEngine::drawBottomPill(U8G2& display, const char* text, const char* subText) const {
@@ -381,13 +625,33 @@ void TutorialEngine::drawBottomPill(U8G2& display, const char* text, const char*
 void TutorialEngine::updateAndRender(U8G2& display, uint32_t nowMs) {
     if (!active_) return;
 
-    uint32_t t = nowMs - stageStartMs_;
+    // Deferred Wi-Fi startup: show a clean status frame BEFORE blocking Wi-Fi init
+    if (pendingWifiEnable_) {
+        display.clearBuffer();
+        display.setDrawColor(1);
+        drawWifiIcon(display, 64, 20, true, nowMs);
+        drawBottomPill(display, "TURNING WI-FI ON", "PLEASE WAIT...");
+        display.sendBuffer();
+
+        if (enableWifiFn_ != nullptr) {
+            enableWifiFn_();
+        }
+        pendingWifiEnable_ = false;
+        enterStage(Stage::STEP_SCAN_QR, millis());
+        return;
+    }
+
+    uint32_t t = static_cast<uint32_t>(nowMs - stageStartMs_);
+    bool hintActive = (hintMsg_[0] != '\0' && static_cast<int32_t>(hintUntilMs_ - nowMs) > 0);
+    uint32_t heldMs = (stablePressed_ && !waitRelease_ && !holdHandled_)
+                          ? static_cast<uint32_t>(nowMs - pressDownMs_)
+                          : 0UL;
 
     // Inactivity auto-exit safety on interactive steps
-    if (stage_ == Stage::STEP_TAP1 || stage_ == Stage::STEP_HOLD ||
-        stage_ == Stage::STEP_TAP2 || stage_ == Stage::STEP_TAP4 ||
-        stage_ == Stage::STEP_MENU_TIP) {
-        if (nowMs - lastActivityMs_ >= INACTIVITY_TIMEOUT) {
+    if (stage_ != Stage::BOOT_SPARK && stage_ != Stage::BOOT_AWAKEN &&
+        stage_ != Stage::BOOT_GREET && stage_ != Stage::CELEB &&
+        stage_ != Stage::DONE_CELEB && stage_ != Stage::IDLE) {
+        if (static_cast<uint32_t>(nowMs - lastActivityMs_) >= INACTIVITY_TIMEOUT) {
             finish(false, nowMs);
             return;
         }
@@ -424,96 +688,68 @@ void TutorialEngine::updateAndRender(U8G2& display, uint32_t nowMs) {
                 drawSparkle(display, 110, 16, static_cast<int16_t>(sr - 1));
                 drawSparkle(display, 106, 49, static_cast<int16_t>(sr - 1));
             }
-
-            if (t >= SPARK_MS) {
-                enterStage(Stage::BOOT_AWAKEN, nowMs);
-            }
+            if (t >= SPARK_MS) enterStage(Stage::BOOT_AWAKEN, nowMs);
             break;
         }
 
         case Stage::BOOT_AWAKEN: {
             int16_t eyeH = 26;
             int16_t lookX = 0;
-            int16_t lookY = 0;
-
-            if (t < 420UL) {
-                float lp = static_cast<float>(t) / 420.0f;
-                eyeH = static_cast<int16_t>(2.0f + lp * 24.0f);
-            } else if (t < 900UL) {
-                float lp = static_cast<float>(t - 420UL) / 480.0f;
-                lookX = static_cast<int16_t>(-sinf(lp * PI_F * 0.5f) * 8.0f);
-            } else if (t < 1450UL) {
-                float lp = static_cast<float>(t - 900UL) / 550.0f;
-                lookX = static_cast<int16_t>(-8.0f + sinf(lp * PI_F * 0.5f) * 16.0f);
-            } else if (t < 1780UL) {
-                float lp = static_cast<float>(t - 1450UL) / 330.0f;
-                lookX = static_cast<int16_t>(8.0f * (1.0f - lp));
-            } else if ((t >= 1820UL && t < 1940UL) || (t >= 2000UL && t < 2110UL)) {
-                eyeH = 3; // Cute quick double-blink
+            if (t < 380UL) {
+                eyeH = static_cast<int16_t>(2.0f + (static_cast<float>(t) / 380.0f) * 24.0f);
+            } else if (t < 820UL) {
+                lookX = static_cast<int16_t>(-sinf((static_cast<float>(t - 380UL) / 440.0f) * PI_F * 0.5f) * 8.0f);
+            } else if (t < 1320UL) {
+                lookX = static_cast<int16_t>(-8.0f + sinf((static_cast<float>(t - 820UL) / 500.0f) * PI_F * 0.5f) * 16.0f);
+            } else if (t < 1620UL) {
+                lookX = static_cast<int16_t>(8.0f * (1.0f - static_cast<float>(t - 1320UL) / 300.0f));
+            } else if ((t >= 1660UL && t < 1770UL) || (t >= 1830UL && t < 1930UL)) {
+                eyeH = 3;
             }
-
-            drawOpenEyes(display, 27, 25, eyeH, lookX, lookY);
-            // Tiny curious mouth
+            drawOpenEyes(display, 27, 25, eyeH, lookX, 0);
             display.drawRBox(58 + lookX / 3, 47, 12, 3, 1);
-
-            if (t >= AWAKEN_MS) {
-                enterStage(Stage::BOOT_GREET, nowMs);
-            }
+            if (t >= AWAKEN_MS) enterStage(Stage::BOOT_GREET, nowMs);
             break;
         }
 
         case Stage::BOOT_GREET: {
             int16_t bob = static_cast<int16_t>(sinf(static_cast<float>(t) * 0.008f) * 2.0f);
             drawHappyArcs(display, static_cast<int16_t>(24 + bob));
-            // Cute smiling mouth
             display.drawCircle(64, 34 + bob, 6, U8G2_DRAW_LOWER_LEFT | U8G2_DRAW_LOWER_RIGHT);
-
-            // Floating side mini-hearts
             int16_t hy = static_cast<int16_t>(14 - ((t / 90UL) % 6UL));
             drawHeart(display, 14, hy, 7);
             drawHeart(display, 114, static_cast<int16_t>(hy + 2), 7);
-
             char greet[28];
-            if (t < 1200UL) {
-                snprintf(greet, sizeof(greet), "HI! I'M %s", botName_);
-            } else {
-                snprintf(greet, sizeof(greet), "LET'S PLAY!");
-            }
+            if (t < 1050UL) snprintf(greet, sizeof(greet), "HI! I'M %s", botName_);
+            else            snprintf(greet, sizeof(greet), "LET'S MEET!");
             drawBottomPill(display, greet);
-
-            if (t >= GREET_MS) {
-                enterStage(Stage::STEP_TAP1, nowMs);
-            }
+            if (t >= GREET_MS) enterStage(Stage::STEP_TAP1, nowMs);
             break;
         }
 
         case Stage::STEP_TAP1: {
             drawTopArrow(display, nowMs, false);
             int16_t eyeH = (t % 2900UL > 2760UL) ? 3 : 20;
-            // Eyes gaze straight UP at the arrow pointing to the top pad!
             drawOpenEyes(display, 35, 22, eyeH, 0, -5);
             display.drawHLine(59, 46, 10);
-            drawBottomPill(display, "TOUCH TOP! (1X)");
+            drawBottomPill(display, hintActive ? hintMsg_ : "TOUCH TOP! (1X)");
+            drawSkipOverlayBar(display, heldMs);
             break;
         }
 
         case Stage::STEP_HOLD: {
             drawTopArrow(display, nowMs, true);
-            int16_t eyeH = (t % 2700UL > 2560UL) ? 3 : 19;
-            bool holding = lastPressed_ && !waitRelease_ && !holdHandled_;
-            if (holding) {
-                uint32_t heldMs = nowMs - pressDownMs_;
-                int16_t pct = clampI16(static_cast<int16_t>((heldMs * 100UL) / HOLD_PET_MS), 0, 100);
-                // Show growing happy squint + progress bar right under top arrow
+            if (stablePressed_ && !waitRelease_ && !holdHandled_ && tapCount_ == 0) {
+                int16_t pct = clampI16(static_cast<int16_t>((heldMs * 100UL) / HOLD_ACTION_MS), 0, 100);
                 drawHappyArcs(display, 33);
                 display.drawFrame(24, 17, 80, 5);
-                int16_t fw = static_cast<int16_t>((78 * pct) / 100);
-                display.drawBox(25, 18, fw, 3);
+                display.drawBox(25, 18, static_cast<int16_t>((78 * pct) / 100), 3);
                 drawBottomPill(display, "KEEP HOLDING...");
             } else {
+                int16_t eyeH = (t % 2700UL > 2560UL) ? 3 : 19;
                 drawOpenEyes(display, 35, 22, eyeH, 0, -4);
                 drawHeart(display, 109, static_cast<int16_t>(26 + static_cast<int16_t>(sinf(static_cast<float>(t) * 0.009f) * 2.0f)), 6);
-                drawBottomPill(display, "HOLD TOP TO PET");
+                drawBottomPill(display, hintActive ? hintMsg_ : "HOLD TOP TO PET");
             }
             break;
         }
@@ -521,13 +757,16 @@ void TutorialEngine::updateAndRender(U8G2& display, uint32_t nowMs) {
         case Stage::STEP_TAP2: {
             drawTopArrow(display, nowMs, false);
             int16_t lookX = static_cast<int16_t>(sinf(static_cast<float>(t) * 0.0045f) * 5.0f);
-            int16_t eyeH = (t % 2600UL > 2460UL) ? 3 : 19;
+            int16_t eyeH  = (t % 2600UL > 2460UL) ? 3 : 19;
             drawOpenEyes(display, 34, 22, eyeH, lookX, -2);
-            if (tapCount_ == 1) {
+            if (hintActive) {
+                drawBottomPill(display, hintMsg_);
+            } else if (tapCount_ == 1) {
                 drawBottomPill(display, "TAP AGAIN! (1/2)");
             } else {
                 drawBottomPill(display, "TAP 2X: MOODS");
             }
+            drawSkipOverlayBar(display, heldMs);
             break;
         }
 
@@ -535,7 +774,9 @@ void TutorialEngine::updateAndRender(U8G2& display, uint32_t nowMs) {
             drawTopArrow(display, nowMs, false);
             int16_t bounce = static_cast<int16_t>(fabsf(sinf(static_cast<float>(t) * 0.009f)) * 2.0f);
             drawOpenEyes(display, static_cast<int16_t>(33 - bounce), 23, 21, 0, -3);
-            if (tapCount_ > 0) {
+            if (hintActive) {
+                drawBottomPill(display, hintMsg_);
+            } else if (tapCount_ > 0) {
                 char prog[24];
                 snprintf(prog, sizeof(prog), "KEEP TAPPING! %u/4", static_cast<unsigned>(tapCount_));
                 drawBottomPill(display, prog);
@@ -544,27 +785,109 @@ void TutorialEngine::updateAndRender(U8G2& display, uint32_t nowMs) {
             } else {
                 drawBottomPill(display, "TAP 4X: GAMES");
             }
+            drawSkipOverlayBar(display, heldMs);
             break;
         }
 
-        case Stage::STEP_MENU_TIP: {
+        case Stage::STEP_MENU_OPEN: {
+            drawTopArrow(display, nowMs, tapCount_ >= 1);
+            if (tapCount_ >= 1 && stablePressed_ && !waitRelease_ && !holdHandled_) {
+                int16_t pct = clampI16(static_cast<int16_t>((heldMs * 100UL) / HOLD_ACTION_MS), 0, 100);
+                drawHappyArcs(display, 33);
+                display.drawFrame(24, 17, 80, 5);
+                display.drawBox(25, 18, static_cast<int16_t>((78 * pct) / 100), 3);
+                drawBottomPill(display, "HOLDING FOR MENU...");
+            } else {
+                int16_t eyeH = (t % 2800UL > 2660UL) ? 3 : 19;
+                drawOpenEyes(display, 33, 21, eyeH, 0, -4);
+                if (tapCount_ >= 1) {
+                    drawBottomPill(display, "NOW HOLD TOP!", "STEP 2 OF 2");
+                } else if (hintActive) {
+                    drawBottomPill(display, hintMsg_, "1X TAP -> LIFT -> HOLD");
+                } else {
+                    drawBottomPill(display, "OPEN OLED MENU", "TAP ONCE, THEN HOLD");
+                }
+            }
+            break;
+        }
+
+        case Stage::STEP_MENU_TOUR: {
+            // Header mimicking real OLED Menu
             display.drawRBox(2, 1, SCREEN_WIDTH - 4, 12, 3);
             display.setDrawColor(0);
             display.setFont(u8g2_font_5x7_tf);
-            drawCenteredStr(display, 10, "PRO TIPS");
+            display.drawStr(6, 10, "MENU TOUR");
+            char cnt[10];
+            snprintf(cnt, sizeof(cnt), "%u/%u", static_cast<unsigned>(tourCursor_ + 1U), static_cast<unsigned>(TOUR_ITEM_COUNT));
+            display.drawStr(106, 10, cnt);
             display.setDrawColor(1);
 
-            display.setFont(u8g2_font_5x7_tf);
-            display.drawStr(8, 26, "TAP+HOLD = MENU");
-            display.drawStr(8, 38, "3X TAP   = WI-FI");
+            // Highlighted row + adjacent preview row
+            display.drawRBox(3, 16, SCREEN_WIDTH - 6, 13, 3);
+            display.setDrawColor(0);
+            display.setFont(u8g2_font_6x10_tf);
+            display.drawStr(8, 26, tourTitle(tourCursor_));
+            display.setDrawColor(1);
 
-            // Subtle blinking footer cue
-            if ((t / 450UL) % 2UL == 0UL) {
-                drawBottomPill(display, "TAP TOP TO START!");
+            bool showPreview = (tourPreviewMsg_[0] != '\0' &&
+                                static_cast<int32_t>(tourPreviewUntilMs_ - nowMs) > 0);
+            display.setFont(u8g2_font_5x7_tf);
+            drawCenteredStr(display, 40, showPreview ? tourPreviewMsg_ : tourDesc(tourCursor_));
+
+            // Mini circular dots showing visited menu sections
+            int16_t dx0 = 40;
+            for (uint8_t i = 0; i < TOUR_ITEM_COUNT; ++i) {
+                int16_t dx = static_cast<int16_t>(dx0 + i * 9);
+                if (i == tourCursor_) display.drawDisc(dx, 47, 2);
+                else if ((tourVisitedMask_ >> i) & 1U) display.drawCircle(dx, 47, 1);
+                else display.drawPixel(dx, 47);
+            }
+
+            display.drawHLine(4, 52, SCREEN_WIDTH - 8);
+            display.setFont(u8g2_font_4x6_tf);
+            if (tourCursor_ == TOUR_ITEM_COUNT - 1) {
+                drawCenteredStr(display, 61, "HOLD TOP -> WI-FI SETUP");
+            } else {
+                drawCenteredStr(display, 61, "1X:DOWN  2X:UP  HOLD:TRY");
+            }
+            break;
+        }
+
+        case Stage::STEP_WIFI_ON: {
+            bool alreadyOn = (isWifiOnFn_ != nullptr && isWifiOnFn_());
+            drawTopArrow(display, nowMs, false);
+            drawWifiIcon(display, 64, 29, alreadyOn, nowMs);
+            if (hintActive) {
+                drawBottomPill(display, hintMsg_);
+            } else if (tapCount_ > 0) {
+                char prog[24];
+                snprintf(prog, sizeof(prog), "KEEP TAPPING! %u/3", static_cast<unsigned>(tapCount_));
+                drawBottomPill(display, prog);
+            } else if (alreadyOn) {
+                drawBottomPill(display, "WI-FI IS ON!", "TAP 3X TO CONTINUE");
+            } else {
+                drawBottomPill(display, "TAP 3X: WI-FI ON", "WI-FI IS OFF NOW");
+            }
+            drawSkipOverlayBar(display, heldMs);
+            break;
+        }
+
+        case Stage::STEP_SCAN_QR: {
+            drawQrGraphic(display, 8, 9);
+            display.setFont(u8g2_font_5x7_tf);
+            display.drawStr(48, 17, "SCAN QR ON BOX");
+            display.setFont(u8g2_font_4x6_tf);
+            display.drawStr(48, 27, "FOR APP & SETUP");
+
+            bool ap = (isApModeFn_ != nullptr && isApModeFn_());
+            display.drawStr(48, 37, ap ? "AP:MochiBot-Setup" : "URL: mochi.local");
+
+            if ((t / 500UL) % 2UL == 0UL) {
+                drawBottomPill(display, "TAP TOP TO FINISH!");
             } else {
                 display.drawRFrame(6, 50, SCREEN_WIDTH - 12, 13, 4);
                 display.setFont(u8g2_font_5x7_tf);
-                drawCenteredStr(display, 59, "TAP TOP TO START!");
+                drawCenteredStr(display, 59, "TAP TOP TO FINISH!");
             }
             break;
         }
@@ -574,7 +897,6 @@ void TutorialEngine::updateAndRender(U8G2& display, uint32_t nowMs) {
             if (celebStyle_ == 1) {
                 drawHeartEyes(display, static_cast<int16_t>(26 + bob), 12);
             } else if (celebStyle_ == 2) {
-                // Cute wink!
                 display.drawRBox(28, 16 + bob, 24, 21, 7);
                 display.setDrawColor(0);
                 display.drawDisc(36, 22 + bob, 2);
@@ -593,10 +915,7 @@ void TutorialEngine::updateAndRender(U8G2& display, uint32_t nowMs) {
             drawSparkle(display, 18, 34, static_cast<int16_t>((t / 120UL) % 4UL + 1UL));
             drawSparkle(display, 110, 32, static_cast<int16_t>(((t + 180UL) / 120UL) % 4UL + 1UL));
             drawBottomPill(display, celebTitle_);
-
-            if (t >= celebDurationMs_) {
-                enterStage(nextStage_, nowMs);
-            }
+            if (t >= celebDurationMs_) enterStage(nextStage_, nowMs);
             break;
         }
 
@@ -609,7 +928,6 @@ void TutorialEngine::updateAndRender(U8G2& display, uint32_t nowMs) {
             drawHeart(display, 18, 37, 6);
             drawHeart(display, 110, 37, 6);
             drawBottomPill(display, "ALL SET! <3");
-
             if (t >= 1300UL) {
                 active_       = false;
                 stage_        = Stage::IDLE;

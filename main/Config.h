@@ -16,7 +16,7 @@
   constexpr uint32_t SERIAL_BAUD       = 115200UL;
 
   // Wireless WebApp & Dual OTA Settings
-  constexpr const char* FIRMWARE_VERSION        = "3.2.1";
+  constexpr const char* FIRMWARE_VERSION        = "3.3.0";
   constexpr uint8_t     CPU_FREQ_MHZ            = 80;              // 80MHz saves battery while keeping 33FPS smooth
   constexpr const char* MDNS_HOSTNAME           = "mochi";         // http://mochi.local
   constexpr const char* AP_SSID                 = "MochiBot-Setup";

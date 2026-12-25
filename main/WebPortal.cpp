@@ -165,7 +165,7 @@ WebPortal::WebPortal(EmotionEngine& engine,
     topicOnline_[0] = '\0';
 }
 
-void WebPortal::begin() {
+void WebPortal::begin(bool deferWifiForIntro) {
     prefs_.begin("mochi", false);
     contrast_        = prefs_.getUChar("contrast", 200);
     flip_            = prefs_.getBool("flip", false);
@@ -213,8 +213,16 @@ void WebPortal::begin() {
     setupRoutes();
     routesReady_ = true;
 
+    if (deferWifiForIntro) {
+        wifiEnabled_ = false;
+        isApMode_    = false;
+        WiFi.mode(WIFI_OFF);
+        Serial.println(F("First-boot intro pending: Wi-Fi deferred until user enables it"));
+        return;
+    }
+
     if (wifiEnabled_) {
-        startWifiStack();
+        startWifiStack(false);
     } else {
         WiFi.mode(WIFI_OFF);
         Serial.println(F("Wi-Fi OFF (triple-tap TTP223 or use Menu to enable)"));
@@ -307,7 +315,7 @@ bool WebPortal::deleteWifiSlot(uint8_t idx) {
     return true;
 }
 
-void WebPortal::startWifiStack() {
+void WebPortal::startWifiStack(bool silentScreen) {
     battery_.notifyLoadChange(millis());
 
     String ssids[MAX_WIFI_SLOTS];
@@ -328,13 +336,15 @@ void WebPortal::startWifiStack() {
 
     bool connected = false;
     if (slotCount > 0) {
-        engine_.showBannerText("WIFI...", WIFI_CONNECT_TIMEOUT_MS);
-        renderer_.render(engine_.getRenderEyes(),
-                         engine_.getRenderMouth(),
-                         engine_.getEmotion(),
-                         engine_.getAnimPhaseMs(),
-                         engine_.getBannerText(),
-                         engine_.isWinkClosed());
+        if (!silentScreen) {
+            engine_.showBannerText("WIFI...", WIFI_CONNECT_TIMEOUT_MS);
+            renderer_.render(engine_.getRenderEyes(),
+                             engine_.getRenderMouth(),
+                             engine_.getEmotion(),
+                             engine_.getAnimPhaseMs(),
+                             engine_.getBannerText(),
+                             engine_.isWinkClosed());
+        }
 
         WiFi.mode(WIFI_STA);
         WiFi.setSleep(true); // Power-save modem sleep until WebApp / APK is active
@@ -402,14 +412,16 @@ void WebPortal::startWifiStack() {
     nextCloudRetryMs_  = millis() + 2000UL;
     cloudRetryDelayMs_ = 5000UL;
 
-    if (isApMode_) {
-        engine_.showBannerText("AP:192.168.4.1", 3500);
-    } else {
-        engine_.showBannerText("mochi.local", 3500);
+    if (!silentScreen) {
+        if (isApMode_) {
+            engine_.showBannerText("AP:192.168.4.1", 3500);
+        } else {
+            engine_.showBannerText("mochi.local", 3500);
+        }
     }
 }
 
-void WebPortal::stopWifiStack() {
+void WebPortal::stopWifiStack(bool silentScreen) {
     battery_.notifyLoadChange(millis());
     highPerfWifi_       = false;
     lastClientActiveMs_ = 0;
@@ -426,19 +438,21 @@ void WebPortal::stopWifiStack() {
     WiFi.disconnect(true, false);
     WiFi.mode(WIFI_OFF);
     Serial.println(F("Wi-Fi OFF"));
-    engine_.showBannerText("WIFI OFF", 2000);
+    if (!silentScreen) {
+        engine_.showBannerText("WIFI OFF", 2000);
+    }
 }
 
-void WebPortal::setWifiEnabled(bool enabled, bool savePref) {
+void WebPortal::setWifiEnabled(bool enabled, bool savePref, bool silentScreen) {
     if (wifiEnabled_ == enabled) return;
     wifiEnabled_ = enabled;
     if (savePref) {
         prefs_.putBool("wifiOn", wifiEnabled_);
     }
     if (wifiEnabled_) {
-        startWifiStack();
+        startWifiStack(silentScreen);
     } else {
-        stopWifiStack();
+        stopWifiStack(silentScreen);
     }
 }
 

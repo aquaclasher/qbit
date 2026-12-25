@@ -52,6 +52,20 @@ void InputProvider::begin() {
     printHelp();
 }
 
+void InputProvider::resetTouchState(bool currentlyPressed) {
+#ifdef TARGET_ESP32_C3
+    uint32_t now      = millis();
+    lastTouchPressed_ = currentlyPressed;
+    touchLongHandled_ = currentlyPressed;
+    petHoldActive_    = false;
+    tapSeqCount_      = 0;
+    touchDownMs_      = now;
+    tapSeqReleaseMs_  = now;
+#else
+    (void)currentlyPressed;
+#endif
+}
+
 void InputProvider::setImuMode(ImuMode mode) {
     imuMode_ = mode;
 #ifdef TARGET_ESP32_C3

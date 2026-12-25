@@ -5,18 +5,22 @@
 BatteryMonitor::BatteryMonitor()
     : state_(BatteryState::NOT_PRESENT),
       avgMv_(0),
-      prevSampleMv_(0),
+      prevMedMv_(0),
       lastSampleMs_(0),
       loadChangeMs_(0),
       absentStreak_(0),
+      medHead_(0),
+      medCount_(0),
       histHead_(0),
       histCount_(0),
       fullAnchorMv_(0),
       fullSinceMs_(0) {
+    memset(medBuf_, 0, sizeof(medBuf_));
     memset(histMv_, 0, sizeof(histMv_));
 }
 
 void BatteryMonitor::begin() {
+    pinMode(BATTERY_ADC_PIN, INPUT); // Guarantee high-Z (no pull-up/down bias on 100k/100k divider)
     analogReadResolution(12);
     analogSetPinAttenuation(BATTERY_ADC_PIN, ADC_11db);
     lastSampleMs_ = 0;
@@ -28,32 +32,68 @@ void BatteryMonitor::notifyLoadChange(uint32_t nowMs) {
 
 void BatteryMonitor::resetTracking() {
     avgMv_        = 0;
-    prevSampleMv_ = 0;
+    prevMedMv_    = 0;
+    medHead_      = 0;
+    medCount_     = 0;
     histHead_     = 0;
     histCount_    = 0;
     fullAnchorMv_ = 0;
     fullSinceMs_  = 0;
+    memset(medBuf_, 0, sizeof(medBuf_));
     memset(histMv_, 0, sizeof(histMv_));
 }
 
-void BatteryMonitor::sampleAdc(uint16_t& outBattMv, uint16_t& outSpreadMv) const {
-    constexpr uint8_t SAMPLES = 40;
-    uint32_t sum   = 0;
-    uint16_t minMv = 0xFFFF;
-    uint16_t maxMv = 0;
+void BatteryMonitor::sampleAdc(uint16_t& outBattMv, uint16_t& outIqrMv) const {
+    constexpr uint8_t SAMPLES = 32;
+    uint16_t samples[SAMPLES];
 
+    // Dummy settling reads for high-impedance 100k/100k + 100nF divider
+    (void)analogReadMilliVolts(BATTERY_ADC_PIN);
+    delayMicroseconds(250);
+    (void)analogReadMilliVolts(BATTERY_ADC_PIN);
+    delayMicroseconds(250);
+
+    // Space reads across ~8ms to average out OLED/Wi-Fi ripple and let SAR cap settle
     for (uint8_t i = 0; i < SAMPLES; ++i) {
         int32_t  rawHalf = analogReadMilliVolts(BATTERY_ADC_PIN);
         uint32_t mv      = (rawHalf > 0) ? (static_cast<uint32_t>(rawHalf) * 2UL) : 0UL;
         if (mv > 65535UL) mv = 65535UL;
-        uint16_t mv16 = static_cast<uint16_t>(mv);
-        sum += mv16;
-        if (mv16 < minMv) minMv = mv16;
-        if (mv16 > maxMv) maxMv = mv16;
+        samples[i] = static_cast<uint16_t>(mv);
+        delayMicroseconds(250);
     }
 
-    outBattMv   = static_cast<uint16_t>(sum / SAMPLES);
-    outSpreadMv = (maxMv >= minMv) ? static_cast<uint16_t>(maxMv - minMv) : 0;
+    // Insertion sort (tiny N=32, zero heap)
+    for (uint8_t i = 1; i < SAMPLES; ++i) {
+        uint16_t key = samples[i];
+        int8_t   j   = static_cast<int8_t>(i) - 1;
+        while (j >= 0 && samples[j] > key) {
+            samples[j + 1] = samples[j];
+            --j;
+        }
+        samples[j + 1] = key;
+    }
+
+    // 25% trimmed mean over middle 16 samples [8..23] rejects single-shot RF/contact spikes
+    uint32_t sum = 0;
+    for (uint8_t i = 8; i < 24; ++i) {
+        sum += samples[i];
+    }
+    outBattMv = static_cast<uint16_t>((sum + 8UL) / 16UL);
+    outIqrMv  = (samples[23] >= samples[8]) ? static_cast<uint16_t>(samples[23] - samples[8]) : 0;
+}
+
+uint16_t BatteryMonitor::median3() const {
+    if (medCount_ == 0) return 0;
+    if (medCount_ == 1) return medBuf_[0];
+    if (medCount_ == 2) return static_cast<uint16_t>((static_cast<uint32_t>(medBuf_[0]) + medBuf_[1] + 1UL) / 2UL);
+
+    uint16_t a = medBuf_[0];
+    uint16_t b = medBuf_[1];
+    uint16_t c = medBuf_[2];
+    if (a > b) { uint16_t t = a; a = b; b = t; }
+    if (b > c) { uint16_t t = b; b = c; c = t; }
+    if (a > b) { uint16_t t = a; a = b; b = t; }
+    return b;
 }
 
 void BatteryMonitor::pushHistory(uint16_t mv) {
@@ -76,14 +116,18 @@ void BatteryMonitor::update(uint32_t nowMs) {
     }
     lastSampleMs_ = nowMs;
 
-    uint16_t rawMv    = 0;
-    uint16_t spreadMv = 0;
-    sampleAdc(rawMv, spreadMv);
+    uint16_t rawMv = 0;
+    uint16_t iqrMv = 0;
+    sampleAdc(rawMv, iqrMv);
 
-    // Unwired / floating GPIO 0 safety check: real LiPo behind 100k/100k stays 2.60V..4.60V
-    // with narrow RF-averaged spread; floating ADC pins droop near 0V, rail high, or swing wildly.
-    if (rawMv < 2600U || rawMv > 4600U || spreadMv > 180U) {
-        if (state_ == BatteryState::NOT_PRESENT || ++absentStreak_ >= 2U) {
+    // Unwired / floating GPIO 0 check using robust IQR instead of min-max spread.
+    // Once present, require 5 consecutive bad ticks (25s) before dropping to NOT_PRESENT
+    // so brief breadboard wiggles hold the last valid reading cleanly.
+    if (rawMv < 2400U || rawMv > 4550U || iqrMv > 220U) {
+        if (state_ == BatteryState::NOT_PRESENT) {
+            return;
+        }
+        if (++absentStreak_ >= 5U) {
             state_ = BatteryState::NOT_PRESENT;
             resetTracking();
         }
@@ -91,20 +135,28 @@ void BatteryMonitor::update(uint32_t nowMs) {
     }
     absentStreak_ = 0;
 
+    // Push into 3-tick median ring to eliminate single-tick contact/RF outliers
+    medBuf_[medHead_] = rawMv;
+    medHead_ = static_cast<uint8_t>((medHead_ + 1U) % 3U);
+    if (medCount_ < 3U) {
+        ++medCount_;
+    }
+    uint16_t medMv = median3();
+
     if (avgMv_ == 0) {
-        avgMv_        = rawMv;
-        prevSampleMv_ = rawMv;
-        state_        = (avgMv_ <= 3350U) ? BatteryState::LOW_BATTERY : BatteryState::DISCHARGING;
+        avgMv_     = medMv;
+        prevMedMv_ = medMv;
+        state_     = (avgMv_ <= 3350U) ? BatteryState::LOW_BATTERY : BatteryState::DISCHARGING;
     } else {
-        prevSampleMv_ = avgMv_;
-        avgMv_        = static_cast<uint16_t>((static_cast<uint32_t>(avgMv_) * 3UL + rawMv + 2UL) / 4UL);
+        avgMv_ = static_cast<uint16_t>((static_cast<uint32_t>(avgMv_) * 5UL + medMv + 3UL) / 6UL);
     }
 
     pushHistory(avgMv_);
 
-    bool loadGuarded = (loadChangeMs_ != 0 && static_cast<uint32_t>(nowMs - loadChangeMs_) < LOAD_GUARD_MS);
-    int32_t stepDeltaMv  = static_cast<int32_t>(avgMv_) - static_cast<int32_t>(prevSampleMv_);
+    bool    loadGuarded  = (loadChangeMs_ != 0 && static_cast<uint32_t>(nowMs - loadChangeMs_) < LOAD_GUARD_MS);
+    int32_t stepDeltaMv  = static_cast<int32_t>(medMv) - static_cast<int32_t>(prevMedMv_);
     int32_t trendDeltaMv = static_cast<int32_t>(avgMv_) - static_cast<int32_t>(oldestHistory());
+    prevMedMv_ = medMv;
 
     // Rule 1: About to die (<= 3.35V)
     if (avgMv_ <= 3350U) {
@@ -132,8 +184,8 @@ void BatteryMonitor::update(uint32_t nowMs) {
         fullSinceMs_ = 0;
     }
 
-    // Rule 2: Charging (+90mV plug-in jump outside Wi-Fi load guard, OR steady climb < 4.18V)
-    if (!loadGuarded && stepDeltaMv >= 90) {
+    // Rule 2: Charging (+65mV un-smoothed median jump outside Wi-Fi load guard, OR steady climb < 4.18V)
+    if (!loadGuarded && stepDeltaMv >= 65) {
         state_ = BatteryState::CHARGING;
         return;
     }
@@ -142,9 +194,9 @@ void BatteryMonitor::update(uint32_t nowMs) {
         return;
     }
 
-    // Keep CHARGING latch until charger is unplugged (drop >= 60mV or downward 90s trend)
+    // Keep CHARGING latch until charger is unplugged (drop >= 55mV or downward 90s trend)
     if (state_ == BatteryState::CHARGING) {
-        bool unpluggedDrop = (!loadGuarded && stepDeltaMv <= -60);
+        bool unpluggedDrop = (!loadGuarded && stepDeltaMv <= -55);
         bool downwardTrend = (histCount_ >= 12U && trendDeltaMv <= -20);
         if (!unpluggedDrop && !downwardTrend) {
             return;
@@ -168,6 +220,7 @@ const char* BatteryMonitor::getStateLabel() const {
 
 uint8_t BatteryMonitor::getPercent() const {
     if (state_ == BatteryState::NOT_PRESENT) return 0;
+    if (state_ == BatteryState::FULL) return 100;
 
     static constexpr uint16_t VOLT_PTS[] = { 3300, 3500, 3650, 3750, 3850, 3980, 4100, 4200 };
     static constexpr uint8_t  PCT_PTS[]  = {    0,    8,   20,   35,   55,   75,   90,  100 };

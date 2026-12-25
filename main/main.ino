@@ -76,6 +76,30 @@ static void handleExitClock() {
 #endif
 }
 
+static void handleTutorialEnableWifi() {
+#ifdef TARGET_ESP32_C3
+    if (!portal.isWifiEnabled()) {
+        portal.setWifiEnabled(true, true, true);
+    }
+#endif
+}
+
+static bool handleTutorialIsWifiOn() {
+#ifdef TARGET_ESP32_C3
+    return portal.isWifiEnabled();
+#else
+    return false;
+#endif
+}
+
+static bool handleTutorialIsApMode() {
+#ifdef TARGET_ESP32_C3
+    return portal.isApMode();
+#else
+    return false;
+#endif
+}
+
 static void handleTriggerTutorial(bool armOnly) {
     menu.close();
     games.exitToFace();
@@ -274,9 +298,16 @@ void setup() {
     games.begin();
 #ifdef TARGET_ESP32_C3
     battery.begin();
-    portal.begin();
+    bool firstBoot = tutorial.isFirstBootPending();
+    portal.begin(firstBoot);
     portal.setTutorialCallback(handleTriggerTutorial);
-    tutorial.begin(now, portal.getBotName());
+    tutorial.setWifiCallbacks(handleTutorialEnableWifi,
+                              handleTutorialIsWifiOn,
+                              handleTutorialIsApMode);
+    now = millis();
+    if (firstBoot) {
+        tutorial.start(now, portal.getBotName());
+    }
 #else
     tutorial.begin(now, "QBIT");
 #endif
@@ -317,6 +348,13 @@ void loop() {
         tutorial.updateTouch(pressed, now);
     } else {
         if (tutorial.consumeJustFinished()) {
+#ifdef TARGET_ESP32_C3
+            bool raw = (digitalRead(PIN_TOUCH) == HIGH);
+            bool pressed = TOUCH_ACTIVE_HIGH ? raw : !raw;
+#else
+            bool pressed = false;
+#endif
+            inputs.resetTouchState(pressed);
             engine.playMacro(4); // Cheer!
         }
         inputs.update(engine, games, menu.isOpen(), clockOn, TOUCH_CB, now);

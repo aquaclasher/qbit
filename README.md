@@ -13,7 +13,7 @@ A custom-remixed **QBit** desktop & keychain companion bot built around an **ESP
 - **Organic Procedural Eye Engine:** Smooth spring-interpolated animations with natural blinking, saccadic look-around darts, tilt gaze, shake-to-dizzy, upside-down sleepy detection, gentle yawn wake-up vs angry shake wake-up, and 12 expressions (`Idle`, `Happy`, `Angry`, `Sus`, `Love`, `Surprised`, `Dizzy`, `Sleepy`, `Crying`, `Wink`, `Shy`, `Hungry/Eating`).
 - **Animated Comic Speech Bubbles & Companions:** Inflate/deflate comic panels beside the centered mouth, multi-beat feeding (`NOM...` → `CRUNCH!` → `NOM NOM!` → `YUM! <3`), expanding water glass hydration reminders (`DRINK H2O!` → `GULP!` → `AHH! <3`), low/full battery buddy animations, **Karaoke singing mode** (bobbing mic + floating `♪`/`♫` notes), and 6 emote macros (`Wake Up`, `Tsundere`, `Sugar Rush`, `Sus Scan`, `Cheer`, `Peek`).
 - **6 On-Device Mini-Games:** *Mochi Jump*, *Reaction Reflex*, *Flappy Mochi*, *Tower Stacker*, *Tilt Breakout*, and *Space Shooter* — with NVS-persisted high scores across reboots.
-- **New User Experience (First-Boot Intro & Touch Tutorial):** Plays once automatically on first power-on (visor power-on spark, curious awakening, greeting, and an interactive tutorial with an animated **UP arrow pointing to the top touch pad** covering `1×`, `Hold`, `2×`, `4×`, and `Menu/Wi-Fi` tips). Replay anytime from the OLED menu (`Replay Intro`) or reset for next power-on (`Reset First Boot`) from the Android app.
+- **New User Experience (First-Boot Intro & Touch Tutorial):** Boots straight into the intro with **Wi-Fi OFF** (no boot banner clutter), plays the awakening cinematic, guides you through every top-pad gesture (`1× Tap`, direct `Hold to Pet`, `2× Tap`, `4× Tap`, `Tap→Hold Menu Open`), tours the **6 key OLED menu sections**, then prompts **`3× Tap` to turn Wi-Fi ON** and **Scan QR on Box**. Replay anytime from the OLED menu (`Replay Intro`) or reset for next power-on (`Reset First Boot`) from the Android app.
 - **Desk Utilities & Power Smarts:** Built-in NTP Clock & Weather screen, **Pomodoro timer digits inside QBit's eyes** (with blinking colon + minimal bottom progress bar), optional TP4056 + GPIO 0 battery telemetry, and automatic STA Wi-Fi modem-sleep when idle.
 - **Native Android Companion App (`android-app/`):**
   - Auto-discovery via `mochi.local` (mDNS) or SoftAP (`MochiBot-Setup` / `192.168.4.1`) with full offline mode, **5 saved Wi-Fi networks**, and **Any-Network Cloud Access** via any standard **MQTT-TLS broker (port 8883, e.g. self-hosted Mosquitto or EMQX Cloud Serverless)** with automatic LAN ↔ Cloud failover.
@@ -32,7 +32,7 @@ A custom-remixed **QBit** desktop & keychain companion bot built around an **ESP
 | **Display** | 1.3" SH1106 128×64 I2C OLED | `SDA = GPIO 8`, `SCL = GPIO 9`, Addr `0x3C` |
 | **Motion Sensor** | MPU-6050 6-Axis IMU | Shared I2C (`GPIO 8 / 9`, Addr `0x68`), auto-recovery |
 | **Touch Sensor** | TTP223 Capacitive Pad | `GPIO 3` (active HIGH) |
-| **Power (Optional)** | TP4056 USB-C + LiPo + 2× 100kΩ Divider | Midpoint to `GPIO 0` for voltage, %, charging & low-battery state |
+| **Power (Optional)** | TP4056 USB-C + LiPo + 2× 100kΩ Divider + 100nF Cap | Midpoint to `GPIO 0` (25% trimmed-mean + median-3 ADC filter) |
 
 ---
 
