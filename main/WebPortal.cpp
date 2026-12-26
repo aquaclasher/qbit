@@ -487,8 +487,7 @@ void WebPortal::startWifiStack(bool silentScreen) {
         }
 
         WiFi.mode(WIFI_STA);
-        WiFi.setSleep(true); // Power-save modem sleep until WebApp / APK is active
-        WiFi.setTxPower(wifiLowPwr_ ? WIFI_POWER_8_5dBm : WIFI_POWER_19_5dBm);
+        delay(100);
         WiFi.setHostname(MDNS_HOSTNAME);
 
         uint8_t chosenIdx = 0;
@@ -533,14 +532,18 @@ void WebPortal::startWifiStack(bool silentScreen) {
 
     if (connected) {
         isApMode_ = false;
+        WiFi.setTxPower(wifiLowPwr_ ? WIFI_POWER_8_5dBm : WIFI_POWER_19_5dBm);
+        WiFi.setSleep(true); // Power-save modem sleep until WebApp / APK is active
         Serial.print(F("Wi-Fi connected! IP: "));
         Serial.println(WiFi.localIP());
     } else {
         isApMode_ = true;
         WiFi.mode(WIFI_AP);
+        delay(150); // Allow esp_netif to initialize before softAP on esp32 3.x/4.x
+        WiFi.softAP(AP_SSID, AP_PASS);
+        delay(250);
         WiFi.setSleep(false);
         WiFi.setTxPower(wifiLowPwr_ ? WIFI_POWER_8_5dBm : WIFI_POWER_19_5dBm);
-        WiFi.softAP(AP_SSID, AP_PASS);
         Serial.print(F("Started SoftAP: "));
         Serial.print(AP_SSID);
         Serial.print(F(" (pass: "));
@@ -549,17 +552,19 @@ void WebPortal::startWifiStack(bool silentScreen) {
         Serial.println(WiFi.softAPIP());
     }
 
-    if (MDNS.begin(MDNS_HOSTNAME)) {
-        MDNS.addService("http", "tcp", 80);
-        Serial.print(F("mDNS active: http://"));
-        Serial.print(MDNS_HOSTNAME);
-        Serial.println(F(".local"));
+    if (!isApMode_) {
+        if (MDNS.begin(MDNS_HOSTNAME)) {
+            MDNS.addService("http", "tcp", 80);
+            Serial.print(F("mDNS active: http://"));
+            Serial.print(MDNS_HOSTNAME);
+            Serial.println(F(".local"));
+        }
+        setupArduinoOta();
     }
 
     server_.begin();
     server_.enableDelay(false);
     streamUdp_.begin(STREAM_UDP_PORT);
-    setupArduinoOta();
     nextCloudRetryMs_  = millis() + 2000UL;
     cloudRetryDelayMs_ = 5000UL;
 
@@ -584,8 +589,10 @@ void WebPortal::stopWifiStack(bool silentScreen) {
     clockWeather_.exit();
     streamUdp_.stop();
     server_.stop();
-    ArduinoOTA.end();
-    MDNS.end();
+    if (!isApMode_) {
+        ArduinoOTA.end();
+        MDNS.end();
+    }
     WiFi.disconnect(true, false);
     WiFi.mode(WIFI_OFF);
     Serial.println(F("Wi-Fi OFF"));
@@ -649,7 +656,9 @@ void WebPortal::markClientActive(uint32_t nowMs) {
 void WebPortal::update(uint32_t nowMs) {
     if (wifiEnabled_) {
         server_.handleClient();
-        ArduinoOTA.handle();
+        if (!isApMode_) {
+            ArduinoOTA.handle();
+        }
         pollUdpStream(nowMs);
 
         if (!isApMode_ && highPerfWifi_ &&
@@ -1713,7 +1722,7 @@ void WebPortal::handleWifiScan() {
     // Enable STA side temporarily while keeping SoftAP + phone HTTP alive
     if (isApMode_ && WiFi.getMode() == WIFI_AP) {
         WiFi.mode(WIFI_AP_STA);
-        delay(60);
+        delay(150);
     }
 
     int nFound = WiFi.scanNetworks(false, false);

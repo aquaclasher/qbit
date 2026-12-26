@@ -13,6 +13,7 @@
 
 #ifdef TARGET_ESP32_C3
 #include <WiFi.h>
+#include <esp_system.h>
 #include "BatteryMonitor.h"
 #include "ClockWeather.h"
 #include "WebPortal.h"
@@ -282,6 +283,9 @@ void setup() {
 #endif
     Serial.begin(SERIAL_BAUD);
     delay(300);
+#ifdef TARGET_ESP32_C3
+    Serial.printf("Boot reset reason: %d\n", static_cast<int>(esp_reset_reason()));
+#endif
 
 #ifdef TARGET_ESP32_C3
     // Lock ESP32 Wire pins to GPIO 8/9 BEFORE U8g2 calls Wire.begin() internally

@@ -665,10 +665,12 @@ void TutorialEngine::updateAndRender(U8G2& display, uint32_t nowMs) {
         drawWifiIcon(display, 64, 20, true, nowMs);
         drawBottomPill(display, "TURNING WI-FI ON", "PLEASE WAIT...");
         display.sendBuffer();
+        yield();
 
         if (enableWifiFn_ != nullptr) {
             enableWifiFn_();
         }
+        yield();
         pendingWifiEnable_ = false;
         enterStage(Stage::STEP_WIFI_QR, millis());
         return;
