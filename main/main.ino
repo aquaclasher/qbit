@@ -100,6 +100,14 @@ static bool handleTutorialIsApMode() {
 #endif
 }
 
+static uint8_t handleTutorialApStations() {
+#ifdef TARGET_ESP32_C3
+    return static_cast<uint8_t>(WiFi.softAPgetStationNum());
+#else
+    return 0;
+#endif
+}
+
 static void handleTriggerTutorial(bool armOnly) {
     menu.close();
     games.exitToFace();
@@ -303,7 +311,8 @@ void setup() {
     portal.setTutorialCallback(handleTriggerTutorial);
     tutorial.setWifiCallbacks(handleTutorialEnableWifi,
                               handleTutorialIsWifiOn,
-                              handleTutorialIsApMode);
+                              handleTutorialIsApMode,
+                              handleTutorialApStations);
     now = millis();
     if (firstBoot) {
         tutorial.start(now, portal.getBotName());

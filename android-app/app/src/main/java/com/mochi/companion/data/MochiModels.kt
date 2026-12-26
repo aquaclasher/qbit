@@ -30,6 +30,21 @@ data class ScannedWifiNetwork(
     val open: Boolean
 )
 
+data class ProvisionInfo(
+    val deviceId: String,
+    val claimCode: String,
+    val cloudHost: String,
+    val cloudPort: Int,
+    val provisioned: Boolean
+)
+
+data class ClaimResult(
+    val deviceId: String,
+    val username: String,
+    val broker: String,
+    val port: Int
+)
+
 data class EmotionItem(
     val id: Int,
     val name: String,

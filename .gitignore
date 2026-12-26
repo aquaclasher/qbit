@@ -29,6 +29,7 @@ local.properties
 # Secrets & environment files
 **/secrets.h
 secrets.h
+main/ProvisionSecrets.h
 .env
 .env.*
 *.jks

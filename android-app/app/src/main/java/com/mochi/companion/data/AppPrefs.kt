@@ -23,7 +23,49 @@ class AppPrefs(context: Context) {
 
     companion object {
         const val DEFAULT_GITHUB_REPO = "aquaclasher/qbit"
+        const val DEFAULT_CLAIM_URL = "https://aquaclasher-mqtt.duckdns.org:8443/claim"
+        const val DEFAULT_CLOUD_HOST = "aquaclasher-mqtt.duckdns.org"
     }
+
+    var onboardingDone: Boolean
+        get() {
+            if (prefs.contains("onboarding_done")) {
+                return prefs.getBoolean("onboarding_done", false)
+            }
+            // Existing upgraded installs already configured cloud or settings; skip forced wizard
+            val existingUser = (prefs.getString("cloud_host", "") ?: "").isNotBlank() ||
+                prefs.contains("stats_for_nerds") ||
+                prefs.contains("show_splash")
+            return existingUser
+        }
+        set(value) {
+            prefs.edit().putBoolean("onboarding_done", value).apply()
+        }
+
+    var pendingClaimDeviceId: String
+        get() = prefs.getString("pending_claim_device_id", "") ?: ""
+        set(value) {
+            prefs.edit().putString("pending_claim_device_id", value.trim()).apply()
+        }
+
+    var pendingClaimCode: String
+        get() = prefs.getString("pending_claim_code", "") ?: ""
+        set(value) {
+            prefs.edit().putString("pending_claim_code", value.trim()).apply()
+        }
+
+    var pendingClaimBroker: String
+        get() = prefs.getString("pending_claim_broker", DEFAULT_CLOUD_HOST) ?: DEFAULT_CLOUD_HOST
+        set(value) {
+            prefs.edit().putString("pending_claim_broker", value.trim().ifEmpty { DEFAULT_CLOUD_HOST }).apply()
+        }
+
+    var claimApiUrl: String
+        get() = prefs.getString("claim_api_url", DEFAULT_CLAIM_URL)
+            ?.trim()?.ifEmpty { DEFAULT_CLAIM_URL } ?: DEFAULT_CLAIM_URL
+        set(value) {
+            prefs.edit().putString("claim_api_url", value.trim().ifEmpty { DEFAULT_CLAIM_URL }).apply()
+        }
 
     var autoCheckUpdates: Boolean
         get() = prefs.getBoolean("auto_check_updates", true)

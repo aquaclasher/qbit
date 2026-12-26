@@ -19,7 +19,8 @@ public:
 
     void setWifiCallbacks(void (*enableWifiFn)(),
                           bool (*isWifiOnFn)(),
-                          bool (*isApModeFn)());
+                          bool (*isApModeFn)(),
+                          uint8_t (*apStationCountFn)() = nullptr);
 
     bool isFirstBootPending() const;
     void begin(uint32_t nowMs, const char* botName);
@@ -44,8 +45,10 @@ private:
         STEP_TAP4,
         STEP_MENU_OPEN,
         STEP_MENU_TOUR,
+        STEP_GET_APP,
         STEP_WIFI_ON,
-        STEP_SCAN_QR,
+        STEP_WIFI_QR,
+        STEP_OPEN_APP,
         CELEB,
         DONE_CELEB
     };
@@ -89,6 +92,7 @@ private:
     void     (*enableWifiFn_)();
     bool     (*isWifiOnFn_)();
     bool     (*isApModeFn_)();
+    uint8_t  (*apStationCountFn_)();
 
     void loadBotName(const char* name);
     bool readDoneFlag() const;
@@ -105,6 +109,7 @@ private:
     void drawTopArrow(U8G2& display, uint32_t tMs, bool pulseHalo) const;
     void drawWifiIcon(U8G2& display, int16_t cx, int16_t cy, bool lit, uint32_t tMs) const;
     void drawQrGraphic(U8G2& display, int16_t x, int16_t y) const;
+    void drawRealWifiQr(U8G2& display) const;
     void drawHappyArcs(U8G2& display, int16_t eyeY) const;
     void drawHeartEyes(U8G2& display, int16_t eyeY, int16_t size) const;
     void drawOpenEyes(U8G2& display,

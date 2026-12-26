@@ -11,6 +11,7 @@ import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import okio.BufferedSink
 import org.json.JSONObject
 import java.io.IOException
@@ -242,6 +243,71 @@ class MochiClient {
 
     suspend fun deleteWifi(host: String, index: Int): Result<String> =
         postForm(host, "/api/wifi/delete", mapOf("index" to index.toString()))
+
+    suspend fun fetchProvisionInfo(host: String): Result<ProvisionInfo> =
+        withContext(Dispatchers.IO) {
+            lanHttpMutex.withLock {
+                runCatching {
+                    val req = Request.Builder()
+                        .url("${resolveHttpBaseUrl(host)}/api/provision/info")
+                        .header("Connection", "close")
+                        .get()
+                        .build()
+                    http.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                        val j = JSONObject(resp.body?.string() ?: "{}")
+                        ProvisionInfo(
+                            deviceId = j.optString("device_id", ""),
+                            claimCode = j.optString("claim_code", ""),
+                            cloudHost = j.optString("cloud_host", AppPrefs.DEFAULT_CLOUD_HOST),
+                            cloudPort = j.optInt("cloud_port", 8883),
+                            provisioned = j.optBoolean("provisioned", false)
+                        )
+                    }
+                }
+            }
+        }
+
+    suspend fun resetCloudAccount(host: String): Result<String> =
+        postForm(host, "/api/cloud/reset", emptyMap())
+
+    suspend fun claimCloudAccount(
+        claimUrl: String,
+        deviceId: String,
+        claimCode: String,
+        username: String,
+        password: String
+    ): Result<ClaimResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val payload = JSONObject()
+                .put("device_id", deviceId.trim())
+                .put("claim_code", claimCode.trim().uppercase())
+                .put("username", username.trim())
+                .put("password", password)
+                .toString()
+            val req = Request.Builder()
+                .url(claimUrl.trim())
+                .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .header("Connection", "close")
+                .build()
+            scanHttp.newCall(req).execute().use { resp ->
+                val rawBody = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val detail = runCatching { JSONObject(rawBody).optString("detail", "") }
+                        .getOrDefault("")
+                        .ifBlank { "HTTP ${resp.code}" }
+                    throw IOException(detail)
+                }
+                val j = JSONObject(rawBody)
+                ClaimResult(
+                    deviceId = j.optString("device_id", deviceId),
+                    username = j.optString("username", username),
+                    broker = j.optString("broker", AppPrefs.DEFAULT_CLOUD_HOST),
+                    port = j.optInt("port", 8883)
+                )
+            }
+        }
+    }
 
     suspend fun sendUdpControl(
         host: String,

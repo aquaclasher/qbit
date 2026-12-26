@@ -85,9 +85,14 @@ private:
     char     cloudUser_[64];
     char     cloudPass_[64];
     char     deviceId_[28];
+    char     claimCode_[16];
     char     topicCmd_[48];
     char     topicStatus_[48];
     char     topicOnline_[48];
+    char     topicProvision_[56];
+    bool     awaitProvision_;
+    bool     pendingClearProvisionRetain_;
+    bool     connectedAsBootstrap_;
     uint32_t lastCloudStatusMs_;
     uint32_t nextCloudRetryMs_;
     uint32_t cloudRetryDelayMs_;
@@ -108,6 +113,7 @@ private:
     void pollUdpStream(uint32_t nowMs);
 
     void initCloudConfig();
+    void computeClaimCode();
     void rebuildCloudTopics();
     void updateCloud(uint32_t nowMs);
     void publishCloudStatus(uint32_t nowMs);
@@ -124,6 +130,8 @@ private:
     void handleStatus();
     void handleCloudGet();
     void handleCloudSave();
+    void handleCloudReset();
+    void handleProvisionInfo();
     void handleWifiSave();
     void handleWifiReset();
     void handleWifiList();

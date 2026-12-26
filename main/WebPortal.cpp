@@ -4,11 +4,32 @@
 #include <ArduinoOTA.h>
 #include <ESPmDNS.h>
 #include <Update.h>
+#include <mbedtls/sha256.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "IconPng.h"
 #include "WebAppHtml.h"
+
+#if __has_include("ProvisionSecrets.h")
+#include "ProvisionSecrets.h"
+#endif
+
+#ifndef FACTORY_MQTT_HOST
+#define FACTORY_MQTT_HOST "aquaclasher-mqtt.duckdns.org"
+#endif
+#ifndef FACTORY_MQTT_PORT
+#define FACTORY_MQTT_PORT 8883
+#endif
+#ifndef FACTORY_MQTT_USER
+#define FACTORY_MQTT_USER "factory_boot"
+#endif
+#ifndef FACTORY_MQTT_PASS
+#define FACTORY_MQTT_PASS ""
+#endif
+#ifndef FACTORY_CLAIM_SALT
+#define FACTORY_CLAIM_SALT ""
+#endif
 
 namespace {
 int8_t hexVal(char c) {
@@ -72,6 +93,41 @@ bool parseQueryParam(const char* query,
     }
     out[j] = '\0';
     return true;
+}
+bool extractJsonStringField(const char* json, size_t len, const char* key, char* out, size_t outSize) {
+    if (!json || !key || !out || outSize == 0) return false;
+    out[0] = '\0';
+    char needle[32];
+    int nLen = snprintf(needle, sizeof(needle), "\"%s\"", key);
+    if (nLen <= 0 || static_cast<size_t>(nLen) >= sizeof(needle)) return false;
+
+    const char* end = json + len;
+    const char* p   = json;
+    while (p < end) {
+        const char* hit = strstr(p, needle);
+        if (!hit || hit >= end) return false;
+        const char* c = hit + nLen;
+        while (c < end && (*c == ' ' || *c == '\t' || *c == '\r' || *c == '\n')) ++c;
+        if (c < end && *c == ':') {
+            ++c;
+            while (c < end && (*c == ' ' || *c == '\t' || *c == '\r' || *c == '\n')) ++c;
+            if (c < end && *c == '"') {
+                ++c;
+                size_t j = 0;
+                while (c < end && *c != '"' && j + 1 < outSize) {
+                    if (*c == '\\' && (c + 1) < end) {
+                        ++c;
+                    }
+                    out[j++] = *c++;
+                }
+                out[j] = '\0';
+                return (j > 0);
+            }
+            return false;
+        }
+        p = hit + nLen;
+    }
+    return false;
 }
 } // namespace
 
@@ -150,19 +206,24 @@ WebPortal::WebPortal(EmotionEngine& engine,
       cloudEnabled_(false),
       cloudStatusDirty_(false),
       cloudPort_(8883),
+      awaitProvision_(false),
+      pendingClearProvisionRetain_(false),
+      connectedAsBootstrap_(false),
       lastCloudStatusMs_(0),
       nextCloudRetryMs_(0),
       cloudRetryDelayMs_(5000UL),
       tutorialCb_(nullptr) {
     snprintf(botName_, sizeof(botName_), "MOCHI");
-    userName_[0]    = '\0';
-    cloudHost_[0]   = '\0';
-    cloudUser_[0]   = '\0';
-    cloudPass_[0]   = '\0';
-    deviceId_[0]    = '\0';
-    topicCmd_[0]    = '\0';
-    topicStatus_[0] = '\0';
-    topicOnline_[0] = '\0';
+    userName_[0]       = '\0';
+    cloudHost_[0]      = '\0';
+    cloudUser_[0]      = '\0';
+    cloudPass_[0]      = '\0';
+    deviceId_[0]       = '\0';
+    claimCode_[0]      = '\0';
+    topicCmd_[0]       = '\0';
+    topicStatus_[0]    = '\0';
+    topicOnline_[0]    = '\0';
+    topicProvision_[0] = '\0';
 }
 
 void WebPortal::begin(bool deferWifiForIntro) {
@@ -613,6 +674,8 @@ void WebPortal::setupRoutes() {
     server_.on("/api/settings", HTTP_POST, [this]() { handleHttpCmd("settings"); });
     server_.on("/api/cloud", HTTP_GET, [this]() { markClientActive(millis()); handleCloudGet(); });
     server_.on("/api/cloud", HTTP_POST, [this]() { markClientActive(millis()); handleCloudSave(); });
+    server_.on("/api/cloud/reset", HTTP_POST, [this]() { markClientActive(millis()); handleCloudReset(); });
+    server_.on("/api/provision/info", HTTP_GET, [this]() { markClientActive(millis()); handleProvisionInfo(); });
     server_.on("/api/wifi", HTTP_POST, [this]() { markClientActive(millis()); handleWifiSave(); });
     server_.on("/api/wifi/reset", HTTP_POST, [this]() { markClientActive(millis()); handleWifiReset(); });
     server_.on("/api/wifi/list", HTTP_GET, [this]() { markClientActive(millis()); handleWifiList(); });
@@ -1163,13 +1226,41 @@ void WebPortal::initCloudConfig() {
         );
     }
 
+    computeClaimCode();
     rebuildCloudTopics();
+    awaitProvision_ = (cloudUser_[0] == '\0' &&
+                       FACTORY_MQTT_PASS[0] != '\0' &&
+                       (cloudEnabled_ || !prefs_.isKey("cldOn")));
+}
+
+void WebPortal::computeClaimCode() {
+    if (FACTORY_CLAIM_SALT[0] == '\0') {
+        claimCode_[0] = '\0';
+        return;
+    }
+    char input[96];
+    int n = snprintf(input, sizeof(input), "%s:%s", deviceId_, FACTORY_CLAIM_SALT);
+    if (n <= 0 || static_cast<size_t>(n) >= sizeof(input)) {
+        claimCode_[0] = '\0';
+        return;
+    }
+    uint8_t digest[32];
+    mbedtls_sha256_context ctx;
+    mbedtls_sha256_init(&ctx);
+    mbedtls_sha256_starts(&ctx, 0);
+    mbedtls_sha256_update(&ctx, reinterpret_cast<const unsigned char*>(input), static_cast<size_t>(n));
+    mbedtls_sha256_finish(&ctx, digest);
+    mbedtls_sha256_free(&ctx);
+
+    snprintf(claimCode_, sizeof(claimCode_), "%02X%02X-%02X%02X",
+             digest[0], digest[1], digest[2], digest[3]);
 }
 
 void WebPortal::rebuildCloudTopics() {
     snprintf(topicCmd_, sizeof(topicCmd_), "qbit/%s/cmd", deviceId_);
     snprintf(topicStatus_, sizeof(topicStatus_), "qbit/%s/status", deviceId_);
     snprintf(topicOnline_, sizeof(topicOnline_), "qbit/%s/online", deviceId_);
+    snprintf(topicProvision_, sizeof(topicProvision_), "qbit/%s/provision", deviceId_);
 }
 
 void WebPortal::publishCloudStatus(uint32_t nowMs) {
@@ -1182,8 +1273,46 @@ void WebPortal::publishCloudStatus(uint32_t nowMs) {
 }
 
 void WebPortal::handleCloudMessage(char* topic, uint8_t* payload, unsigned int length) {
-    (void)topic;
     if (!payload || length == 0 || length > 2250) return;
+
+    // Handle zero-touch MQTT provisioning payload received via factory_boot
+    if (topic != nullptr && strcmp(topic, topicProvision_) == 0) {
+        char jsonBuf[256];
+        size_t copyLen = (length < sizeof(jsonBuf) - 1) ? static_cast<size_t>(length) : (sizeof(jsonBuf) - 1);
+        memcpy(jsonBuf, payload, copyLen);
+        jsonBuf[copyLen] = '\0';
+
+        char newUser[64];
+        char newPass[64];
+        if (extractJsonStringField(jsonBuf, copyLen, "mqtt_user", newUser, sizeof(newUser)) &&
+            extractJsonStringField(jsonBuf, copyLen, "mqtt_pass", newPass, sizeof(newPass))) {
+            strncpy(cloudHost_, FACTORY_MQTT_HOST, sizeof(cloudHost_) - 1);
+            cloudHost_[sizeof(cloudHost_) - 1] = '\0';
+            cloudPort_ = FACTORY_MQTT_PORT;
+            strncpy(cloudUser_, newUser, sizeof(cloudUser_) - 1);
+            cloudUser_[sizeof(cloudUser_) - 1] = '\0';
+            strncpy(cloudPass_, newPass, sizeof(cloudPass_) - 1);
+            cloudPass_[sizeof(cloudPass_) - 1] = '\0';
+            cloudEnabled_ = true;
+
+            prefs_.putBool("cldOn", true);
+            prefs_.putString("cldHost", cloudHost_);
+            prefs_.putUShort("cldPort", cloudPort_);
+            prefs_.putString("cldUser", cloudUser_);
+            prefs_.putString("cldPass", cloudPass_);
+
+            awaitProvision_              = false;
+            pendingClearProvisionRetain_ = true;
+            connectedAsBootstrap_        = false;
+            mqttClient_.disconnect();
+            tlsClient_.stop();
+            nextCloudRetryMs_  = millis() + 350UL;
+            cloudRetryDelayMs_ = 5000UL;
+            engine_.showBannerText("CLOUD LINKED!", 2600);
+            Serial.printf("Cloud provisioned for user '%s'\n", cloudUser_);
+        }
+        return;
+    }
 
     const char* raw = reinterpret_cast<const char*>(payload);
     size_t len = static_cast<size_t>(length);
@@ -1215,19 +1344,30 @@ void WebPortal::handleCloudMessage(char* topic, uint8_t* payload, unsigned int l
 }
 
 void WebPortal::updateCloud(uint32_t nowMs) {
-    if (!cloudEnabled_ || cloudHost_[0] == '\0') {
+    bool useBootstrap = (awaitProvision_ &&
+                         cloudUser_[0] == '\0' &&
+                         FACTORY_MQTT_PASS[0] != '\0');
+    bool useNormal = (cloudEnabled_ &&
+                      cloudHost_[0] != '\0' &&
+                      cloudUser_[0] != '\0');
+
+    if (!useBootstrap && !useNormal) {
         if (mqttClient_.connected()) {
-            mqttClient_.publish(topicOnline_, "0", true);
+            if (!connectedAsBootstrap_) {
+                mqttClient_.publish(topicOnline_, "0", true);
+            }
             mqttClient_.disconnect();
         }
+        connectedAsBootstrap_ = false;
         tlsClient_.stop();
         return;
     }
 
     if (mqttClient_.connected()) {
         mqttClient_.loop();
-        if ((cloudStatusDirty_ && (nowMs - lastCloudStatusMs_ >= 250UL)) ||
-            (nowMs - lastCloudStatusMs_ >= 30000UL)) {
+        if (!connectedAsBootstrap_ &&
+            ((cloudStatusDirty_ && (nowMs - lastCloudStatusMs_ >= 250UL)) ||
+             (nowMs - lastCloudStatusMs_ >= 30000UL))) {
             publishCloudStatus(nowMs);
         }
         return;
@@ -1242,7 +1382,10 @@ void WebPortal::updateCloud(uint32_t nowMs) {
     tlsClient_.setTimeout(4000);
     tlsClient_.setConnectionTimeout(4000);
 
-    mqttClient_.setServer(cloudHost_, cloudPort_);
+    const char* brokerHost = useBootstrap ? FACTORY_MQTT_HOST : cloudHost_;
+    uint16_t    brokerPort = useBootstrap ? static_cast<uint16_t>(FACTORY_MQTT_PORT) : cloudPort_;
+
+    mqttClient_.setServer(brokerHost, brokerPort);
     mqttClient_.setKeepAlive(45);
     mqttClient_.setSocketTimeout(4);
 
@@ -1254,19 +1397,41 @@ void WebPortal::updateCloud(uint32_t nowMs) {
         deviceId_,
         static_cast<unsigned>(nowMs & 0xFFFFU)
     );
-    const char* u = (cloudUser_[0] != '\0') ? cloudUser_ : nullptr;
-    const char* p = (cloudPass_[0] != '\0') ? cloudPass_ : nullptr;
 
-    if (mqttClient_.connect(clientId, u, p, topicOnline_, 0, true, "0")) {
-        cloudRetryDelayMs_ = 5000UL;
-        mqttClient_.publish(topicOnline_, "1", true);
-        mqttClient_.subscribe(topicCmd_);
-        publishCloudStatus(nowMs);
-        Serial.printf("Cloud MQTT connected (%s:%u id=%s)\n",
-                      cloudHost_,
-                      static_cast<unsigned>(cloudPort_),
-                      deviceId_);
+    bool ok = false;
+    if (useBootstrap) {
+        ok = mqttClient_.connect(clientId, FACTORY_MQTT_USER, FACTORY_MQTT_PASS);
+        if (ok) {
+            connectedAsBootstrap_ = true;
+            cloudRetryDelayMs_    = 5000UL;
+            mqttClient_.subscribe(topicProvision_);
+            Serial.printf("Cloud bootstrap MQTT connected (%s:%u id=%s)\n",
+                          brokerHost,
+                          static_cast<unsigned>(brokerPort),
+                          deviceId_);
+        }
     } else {
+        const char* u = (cloudUser_[0] != '\0') ? cloudUser_ : nullptr;
+        const char* p = (cloudPass_[0] != '\0') ? cloudPass_ : nullptr;
+        ok = mqttClient_.connect(clientId, u, p, topicOnline_, 0, true, "0");
+        if (ok) {
+            connectedAsBootstrap_ = false;
+            cloudRetryDelayMs_    = 5000UL;
+            if (pendingClearProvisionRetain_) {
+                mqttClient_.publish(topicProvision_, "", true);
+                pendingClearProvisionRetain_ = false;
+            }
+            mqttClient_.publish(topicOnline_, "1", true);
+            mqttClient_.subscribe(topicCmd_);
+            publishCloudStatus(nowMs);
+            Serial.printf("Cloud MQTT connected (%s:%u id=%s)\n",
+                          brokerHost,
+                          static_cast<unsigned>(brokerPort),
+                          deviceId_);
+        }
+    }
+
+    if (!ok) {
         Serial.printf("Cloud MQTT connect failed (rc=%d), retry in %lus\n",
                       mqttClient_.state(),
                       static_cast<unsigned long>(cloudRetryDelayMs_ / 1000UL));
@@ -1345,13 +1510,69 @@ void WebPortal::handleCloudSave() {
     }
 
     if (mqttClient_.connected()) {
-        mqttClient_.publish(topicOnline_, "0", true);
+        if (!connectedAsBootstrap_) {
+            mqttClient_.publish(topicOnline_, "0", true);
+        }
         mqttClient_.disconnect();
     }
+    connectedAsBootstrap_ = false;
+    awaitProvision_       = (cloudUser_[0] == '\0' && cloudEnabled_ && FACTORY_MQTT_PASS[0] != '\0');
     tlsClient_.stop();
     nextCloudRetryMs_  = millis() + 400UL;
     cloudRetryDelayMs_ = 5000UL;
     server_.send(200, "text/plain", "ok");
+}
+
+void WebPortal::handleCloudReset() {
+    if (mqttClient_.connected()) {
+        if (!connectedAsBootstrap_) {
+            mqttClient_.publish(topicOnline_, "0", true);
+        }
+        mqttClient_.disconnect();
+    }
+    connectedAsBootstrap_        = false;
+    pendingClearProvisionRetain_ = false;
+    cloudUser_[0]                = '\0';
+    cloudPass_[0]                = '\0';
+    strncpy(cloudHost_, FACTORY_MQTT_HOST, sizeof(cloudHost_) - 1);
+    cloudHost_[sizeof(cloudHost_) - 1] = '\0';
+    cloudPort_    = FACTORY_MQTT_PORT;
+    cloudEnabled_ = true;
+
+    prefs_.remove("cldUser");
+    prefs_.remove("cldPass");
+    prefs_.putString("cldHost", cloudHost_);
+    prefs_.putUShort("cldPort", cloudPort_);
+    prefs_.putBool("cldOn", true);
+
+    awaitProvision_    = (FACTORY_MQTT_PASS[0] != '\0');
+    tlsClient_.stop();
+    nextCloudRetryMs_  = millis() + 500UL;
+    cloudRetryDelayMs_ = 5000UL;
+
+    engine_.showBannerText("CLOUD RESET!", 2000);
+    server_.sendHeader("Connection", "close");
+    server_.send(200, "text/plain", "cloud reset");
+}
+
+void WebPortal::handleProvisionInfo() {
+    if (!isApMode_) {
+        server_.send(403, "text/plain", "ap only");
+        return;
+    }
+    char json[256];
+    snprintf(
+        json,
+        sizeof(json),
+        "{\"device_id\":\"%s\",\"claim_code\":\"%s\",\"cloud_host\":\"%s\",\"cloud_port\":%u,\"provisioned\":%s}",
+        deviceId_,
+        claimCode_,
+        FACTORY_MQTT_HOST,
+        static_cast<unsigned>(FACTORY_MQTT_PORT),
+        (cloudUser_[0] != '\0') ? "true" : "false"
+    );
+    server_.sendHeader("Connection", "close");
+    server_.send(200, "application/json", json);
 }
 
 void WebPortal::handleWifiSave() {
@@ -1517,7 +1738,22 @@ void WebPortal::handleWifiAdd() {
     prefs_.putString("wPref", ssid);
     prefs_.putBool("wifiOn", true);
     server_.sendHeader("Connection", "close");
-    server_.send(200, "text/plain", reboot ? "saved, rebooting" : "ok");
+    if (isApMode_) {
+        char json[280];
+        snprintf(
+            json,
+            sizeof(json),
+            "{\"status\":\"ok\",\"device_id\":\"%s\",\"claim_code\":\"%s\",\"cloud_host\":\"%s\",\"cloud_port\":%u,\"provisioned\":%s}",
+            deviceId_,
+            claimCode_,
+            FACTORY_MQTT_HOST,
+            static_cast<unsigned>(FACTORY_MQTT_PORT),
+            (cloudUser_[0] != '\0') ? "true" : "false"
+        );
+        server_.send(200, "application/json", json);
+    } else {
+        server_.send(200, "text/plain", reboot ? "saved, rebooting" : "ok");
+    }
     if (reboot) {
         rebootAtMs_ = millis() + 800UL;
     }

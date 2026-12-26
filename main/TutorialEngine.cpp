@@ -1,4 +1,5 @@
 #include "TutorialEngine.h"
+#include "WifiQrBitmap.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -92,7 +93,8 @@ TutorialEngine::TutorialEngine()
       pendingWifiEnable_(false),
       enableWifiFn_(nullptr),
       isWifiOnFn_(nullptr),
-      isApModeFn_(nullptr) {
+      isApModeFn_(nullptr),
+      apStationCountFn_(nullptr) {
     celebTitle_[0]     = '\0';
     hintMsg_[0]        = '\0';
     tourPreviewMsg_[0] = '\0';
@@ -102,10 +104,12 @@ TutorialEngine::TutorialEngine()
 
 void TutorialEngine::setWifiCallbacks(void (*enableWifiFn)(),
                                       bool (*isWifiOnFn)(),
-                                      bool (*isApModeFn)()) {
-    enableWifiFn_ = enableWifiFn;
-    isWifiOnFn_   = isWifiOnFn;
-    isApModeFn_   = isApModeFn;
+                                      bool (*isApModeFn)(),
+                                      uint8_t (*apStationCountFn)()) {
+    enableWifiFn_     = enableWifiFn;
+    isWifiOnFn_       = isWifiOnFn;
+    isApModeFn_       = isApModeFn;
+    apStationCountFn_ = apStationCountFn;
 }
 
 void TutorialEngine::loadBotName(const char* name) {
@@ -347,7 +351,7 @@ void TutorialEngine::updateTouch(bool rawPressed, uint32_t nowMs) {
                 holdHandled_ = true;
                 tapCount_    = 0;
                 if (tourCursor_ == TOUR_ITEM_COUNT - 1 || countVisitedBits(tourVisitedMask_) >= 4) {
-                    celebrate("MENU MASTER!", 3, Stage::STEP_WIFI_ON, 1150UL, nowMs);
+                    celebrate("MENU MASTER!", 3, Stage::STEP_GET_APP, 1150UL, nowMs);
                 } else {
                     strncpy(tourPreviewMsg_, tourPreview(tourCursor_), sizeof(tourPreviewMsg_) - 1);
                     tourPreviewMsg_[sizeof(tourPreviewMsg_) - 1] = '\0';
@@ -357,7 +361,14 @@ void TutorialEngine::updateTouch(bool rawPressed, uint32_t nowMs) {
                 }
                 return;
 
-            case Stage::STEP_SCAN_QR:
+            case Stage::STEP_GET_APP:
+                holdHandled_ = true;
+                tapCount_    = 0;
+                enterStage(Stage::STEP_WIFI_ON, nowMs);
+                return;
+
+            case Stage::STEP_WIFI_QR:
+            case Stage::STEP_OPEN_APP:
                 holdHandled_ = true;
                 tapCount_    = 0;
                 finish(true, nowMs);
@@ -428,12 +439,17 @@ void TutorialEngine::updateTouch(bool rawPressed, uint32_t nowMs) {
                 tourVisitedMask_ |= static_cast<uint8_t>(1U << tourCursor_);
                 return;
             }
+            if (stage_ == Stage::STEP_GET_APP && tapCount_ >= 1) {
+                tapCount_ = 0;
+                enterStage(Stage::STEP_WIFI_ON, nowMs);
+                return;
+            }
             if (stage_ == Stage::STEP_WIFI_ON && tapCount_ >= 3) {
                 tapCount_ = 0;
                 pendingWifiEnable_ = true; // Rendered cleanly in updateAndRender()
                 return;
             }
-            if (stage_ == Stage::STEP_SCAN_QR && tapCount_ >= 1) {
+            if ((stage_ == Stage::STEP_WIFI_QR || stage_ == Stage::STEP_OPEN_APP) && tapCount_ >= 1) {
                 tapCount_ = 0;
                 finish(true, nowMs);
                 return;
@@ -550,6 +566,23 @@ void TutorialEngine::drawQrGraphic(U8G2& display, int16_t x, int16_t y) const {
     display.drawBox(x + 25, y + 25, 3, 3);
 }
 
+void TutorialEngine::drawRealWifiQr(U8G2& display) const {
+    // Solid white 64x64 background on left half (3px quiet zone around 29x29 @ 2x2px)
+    display.setDrawColor(1);
+    display.drawBox(0, 0, 64, 64);
+    display.setDrawColor(0);
+    for (uint8_t y = 0; y < WIFI_QR_SIZE; ++y) {
+        for (uint8_t x = 0; x < WIFI_QR_SIZE; ++x) {
+            if (wifiQrModule(x, y)) {
+                display.drawBox(static_cast<int16_t>(3 + x * 2),
+                                static_cast<int16_t>(3 + y * 2),
+                                2, 2);
+            }
+        }
+    }
+    display.setDrawColor(1);
+}
+
 void TutorialEngine::drawHappyArcs(U8G2& display, int16_t eyeY) const {
     const int16_t centers[2] = {40, 88};
     for (int i = 0; i < 2; ++i) {
@@ -637,7 +670,7 @@ void TutorialEngine::updateAndRender(U8G2& display, uint32_t nowMs) {
             enableWifiFn_();
         }
         pendingWifiEnable_ = false;
-        enterStage(Stage::STEP_SCAN_QR, millis());
+        enterStage(Stage::STEP_WIFI_QR, millis());
         return;
     }
 
@@ -853,6 +886,23 @@ void TutorialEngine::updateAndRender(U8G2& display, uint32_t nowMs) {
             break;
         }
 
+        case Stage::STEP_GET_APP: {
+            drawQrGraphic(display, 8, 9);
+            display.setFont(u8g2_font_5x7_tf);
+            display.drawStr(48, 17, "GET THE APP!");
+            display.setFont(u8g2_font_4x6_tf);
+            display.drawStr(48, 27, "SCAN QR ON BOX");
+            display.drawStr(48, 37, "USE HOME WI-FI");
+            if ((t / 500UL) % 2UL == 0UL) {
+                drawBottomPill(display, "TAP TOP WHEN DONE");
+            } else {
+                display.drawRFrame(6, 50, SCREEN_WIDTH - 12, 13, 4);
+                display.setFont(u8g2_font_5x7_tf);
+                drawCenteredStr(display, 59, "TAP TOP WHEN DONE");
+            }
+            break;
+        }
+
         case Stage::STEP_WIFI_ON: {
             bool alreadyOn = (isWifiOnFn_ != nullptr && isWifiOnFn_());
             drawTopArrow(display, nowMs, false);
@@ -872,23 +922,39 @@ void TutorialEngine::updateAndRender(U8G2& display, uint32_t nowMs) {
             break;
         }
 
-        case Stage::STEP_SCAN_QR: {
-            drawQrGraphic(display, 8, 9);
-            display.setFont(u8g2_font_5x7_tf);
-            display.drawStr(48, 17, "SCAN QR ON BOX");
-            display.setFont(u8g2_font_4x6_tf);
-            display.drawStr(48, 27, "FOR APP & SETUP");
-
+        case Stage::STEP_WIFI_QR: {
             bool ap = (isApModeFn_ != nullptr && isApModeFn_());
-            display.drawStr(48, 37, ap ? "AP:MochiBot-Setup" : "URL: mochi.local");
-
-            if ((t / 500UL) % 2UL == 0UL) {
-                drawBottomPill(display, "TAP TOP TO FINISH!");
-            } else {
-                display.drawRFrame(6, 50, SCREEN_WIDTH - 12, 13, 4);
+            if (ap) {
+                uint8_t staCount = (apStationCountFn_ != nullptr) ? apStationCountFn_() : 0U;
+                if (staCount > 0U && t >= 400UL) {
+                    celebrate("PHONE LINKED!", 1, Stage::STEP_OPEN_APP, 1200UL, nowMs);
+                    break;
+                }
+                drawRealWifiQr(display);
                 display.setFont(u8g2_font_5x7_tf);
-                drawCenteredStr(display, 59, "TAP TOP TO FINISH!");
+                display.drawStr(69, 14, "SCAN TO");
+                display.drawStr(69, 25, "JOIN WIFI");
+                display.setFont(u8g2_font_4x6_tf);
+                display.drawStr(69, 37, "MochiBot");
+                display.drawStr(69, 45, "-Setup");
+                display.drawStr(69, 57, "TAP = SKIP");
+            } else {
+                drawWifiIcon(display, 64, 21, true, nowMs);
+                display.setFont(u8g2_font_5x7_tf);
+                drawCenteredStr(display, 37, "WI-FI READY!");
+                display.setFont(u8g2_font_4x6_tf);
+                drawCenteredStr(display, 46, "OPEN APP -> mochi.local");
+                drawBottomPill(display, "TAP TOP TO FINISH!");
             }
+            break;
+        }
+
+        case Stage::STEP_OPEN_APP: {
+            int16_t bob = static_cast<int16_t>(sinf(static_cast<float>(t) * 0.01f) * 2.0f);
+            drawHappyArcs(display, static_cast<int16_t>(22 + bob));
+            drawSparkle(display, 14, 14, 3);
+            drawSparkle(display, 114, 16, 3);
+            drawBottomPill(display, "OPEN QBIT APP!", "FINISH SETUP THERE");
             break;
         }
 

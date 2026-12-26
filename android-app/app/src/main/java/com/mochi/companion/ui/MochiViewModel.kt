@@ -43,6 +43,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import org.json.JSONObject
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -135,6 +136,24 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
     var scannedWifiNetworks by mutableStateOf<List<ScannedWifiNetwork>>(emptyList())
         private set
     var isScanningWifi by mutableStateOf(false)
+        private set
+
+    // Fresh-Start Onboarding & Zero-Touch Cloud Claim state
+    var showOnboardingWizard by mutableStateOf(!prefs.onboardingDone)
+        private set
+    var pendingClaimDeviceId by mutableStateOf(prefs.pendingClaimDeviceId)
+        private set
+    var pendingClaimCode by mutableStateOf(prefs.pendingClaimCode)
+        private set
+    var pendingClaimBroker by mutableStateOf(prefs.pendingClaimBroker)
+        private set
+    var isProbingOnboarding by mutableStateOf(false)
+        private set
+    var isClaimingCloud by mutableStateOf(false)
+        private set
+    var claimErrorMessage by mutableStateOf<String?>(null)
+        private set
+    var claimSuccessUser by mutableStateOf<String?>(null)
         private set
 
     // Phone IMU Tilt & Gamepad controller state
@@ -302,6 +321,171 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
 
     fun armFirstBootIntro() =
         firePost("/api/action", mapOf("type" to "tutorial", "arm" to "1"), "Armed New User Experience for next power-on!")
+
+    fun completeOnboarding() {
+        prefs.onboardingDone = true
+        showOnboardingWizard = false
+        claimErrorMessage = null
+    }
+
+    fun replayAppOnboarding() {
+        claimErrorMessage = null
+        claimSuccessUser = null
+        showOnboardingWizard = true
+    }
+
+    fun probeQbitForOnboarding() {
+        if (isProbingOnboarding) return
+        viewModelScope.launch {
+            isProbingOnboarding = true
+            // 1. Check SoftAP IP first (instant if phone joined MochiBot-Setup)
+            val apRes = client.fetchStatus("192.168.4.1")
+            if (apRes.isSuccess) {
+                val st = apRes.getOrThrow()
+                prefs.host = "192.168.4.1"
+                host = "192.168.4.1"
+                savedHosts = prefs.getSavedHosts()
+                client.invalidateUdpHostCache()
+                consecutivePollFailures = 0
+                lanOnline = true
+                status = st
+                syncDeviceIdFromLan(st)
+                updateTransportSelection()
+                captureProvisionInfoIfAp("192.168.4.1")
+                refreshWifiList()
+                isProbingOnboarding = false
+                showToast("Connected to ${st.botName} Setup AP!")
+                return@launch
+            }
+            // 2. Otherwise check configured host / mochi.local
+            val lanRes = client.fetchStatus(host)
+            if (lanRes.isSuccess) {
+                val st = lanRes.getOrThrow()
+                consecutivePollFailures = 0
+                lanOnline = true
+                status = st
+                syncDeviceIdFromLan(st)
+                updateTransportSelection()
+                refreshWifiList()
+                isProbingOnboarding = false
+                showToast("Connected to ${st.botName}!")
+                return@launch
+            }
+            // 3. Fallback: auto-discover via mDNS
+            isProbingOnboarding = false
+            startLanDiscovery(autoConnectIfOffline = true)
+        }
+    }
+
+    private suspend fun captureProvisionInfoIfAp(targetHost: String) {
+        client.fetchProvisionInfo(targetHost).onSuccess { info ->
+            if (info.deviceId.isNotBlank()) {
+                pendingClaimDeviceId = info.deviceId
+                prefs.pendingClaimDeviceId = info.deviceId
+            }
+            if (info.claimCode.isNotBlank()) {
+                pendingClaimCode = info.claimCode
+                prefs.pendingClaimCode = info.claimCode
+            }
+            if (info.cloudHost.isNotBlank()) {
+                pendingClaimBroker = info.cloudHost
+                prefs.pendingClaimBroker = info.cloudHost
+            }
+        }
+    }
+
+    fun clearClaimError() {
+        claimErrorMessage = null
+    }
+
+    fun claimCloudAccount(username: String, password: String, onSuccess: () -> Unit = {}) {
+        val cleanUser = username.trim()
+        val devId = pendingClaimDeviceId.ifBlank { status.deviceId }.trim()
+        val code = pendingClaimCode.trim()
+        claimErrorMessage = null
+        claimSuccessUser = null
+
+        if (devId.isBlank() || code.isBlank()) {
+            claimErrorMessage = "Missing Device ID or claim code. Connect to MochiBot-Setup AP first."
+            return
+        }
+        if (!Regex("^[a-zA-Z0-9_-]{3,32}$").matches(cleanUser)) {
+            claimErrorMessage = "Username must be 3-32 letters, numbers, _ or -."
+            return
+        }
+        if (password.length < 6 || password.contains(':')) {
+            claimErrorMessage = "Password must be 6+ characters and cannot contain ':'."
+            return
+        }
+
+        viewModelScope.launch {
+            isClaimingCloud = true
+            val res = client.claimCloudAccount(
+                claimUrl = prefs.claimApiUrl,
+                deviceId = devId,
+                claimCode = code,
+                username = cleanUser,
+                password = password
+            )
+            isClaimingCloud = false
+            res.onSuccess { claimed ->
+                val newCfg = CloudConfig(
+                    enabled = true,
+                    host = claimed.broker,
+                    port = claimed.port,
+                    username = claimed.username,
+                    password = password,
+                    deviceId = claimed.deviceId,
+                    forceCloud = false
+                )
+                cloudConfig = newCfg
+                prefs.cloudConfig = newCfg
+                pendingClaimCode = ""
+                prefs.pendingClaimCode = ""
+                claimSuccessUser = claimed.username
+                ensureCloudRunning()
+                updateTransportSelection()
+                // Belt-and-suspenders: if QBit is reachable on LAN right now, also push cloud config directly
+                if (lanOnline && !status.mode.equals("AP", ignoreCase = true)) {
+                    client.saveCloudConfig(host, newCfg)
+                }
+                showToast("Cloud account '${claimed.username}' linked!")
+                onSuccess()
+            }.onFailure { err ->
+                claimErrorMessage = err.message ?: "Could not reach provisioning server. Ensure phone has internet."
+            }
+        }
+    }
+
+    fun resetCloudAccount() {
+        viewModelScope.launch {
+            val lanOk = if (transportMode == TransportMode.LAN) {
+                val r = client.resetCloudAccount(host)
+                r.isSuccess
+            } else {
+                false
+            }
+            val cleared = cloudConfig.copy(
+                enabled = false,
+                username = "",
+                password = "",
+                forceCloud = false
+            )
+            cloudConfig = cleared
+            prefs.cloudConfig = cleared
+            pendingClaimCode = ""
+            prefs.pendingClaimCode = ""
+            claimSuccessUser = null
+            claimErrorMessage = null
+            cloudClient.disconnect("Cloud account reset")
+            updateTransportSelection()
+            if (lanOk) {
+                showToast("Cloud account reset on QBit & phone (Wi-Fi untouched)")
+            } else {
+                showToast("Cleared phone cloud login — connect on LAN to reset QBit too")
+            }
+        }
+    }
 
     fun hasNotificationAccess(): Boolean =
         MochiMediaListenerService.isPermissionGranted(getApplication())
@@ -833,6 +1017,27 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val res = client.addWifi(host, clean, pass, reboot)
             if (res.isSuccess) {
+                val bodyStr = res.getOrNull().orEmpty().trim()
+                if (bodyStr.startsWith("{")) {
+                    runCatching {
+                        val j = JSONObject(bodyStr)
+                        val did = j.optString("device_id", "")
+                        val cc = j.optString("claim_code", "")
+                        val ch = j.optString("cloud_host", "")
+                        if (did.isNotBlank()) {
+                            pendingClaimDeviceId = did
+                            prefs.pendingClaimDeviceId = did
+                        }
+                        if (cc.isNotBlank()) {
+                            pendingClaimCode = cc
+                            prefs.pendingClaimCode = cc
+                        }
+                        if (ch.isNotBlank()) {
+                            pendingClaimBroker = ch
+                            prefs.pendingClaimBroker = ch
+                        }
+                    }
+                }
                 if (reboot) {
                     savedWifiSsids = emptyList()
                     activeWifiSsid = ""

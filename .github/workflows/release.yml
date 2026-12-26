@@ -123,6 +123,29 @@ jobs:
           arduino-cli lib install "U8g2"
           arduino-cli lib install "PubSubClient"
 
+      - name: Inject provisioning secrets (if configured)
+        env:
+          FACTORY_MQTT_HOST: ${{ secrets.FACTORY_MQTT_HOST }}
+          FACTORY_MQTT_USER: ${{ secrets.FACTORY_MQTT_USER }}
+          FACTORY_MQTT_PASS: ${{ secrets.FACTORY_MQTT_PASS }}
+          FACTORY_CLAIM_SALT: ${{ secrets.FACTORY_CLAIM_SALT }}
+        run: |
+          if [ -n "$FACTORY_MQTT_PASS" ] || [ -n "$FACTORY_CLAIM_SALT" ]; then
+            HOST="${FACTORY_MQTT_HOST:-aquaclasher-mqtt.duckdns.org}"
+            USER="${FACTORY_MQTT_USER:-factory_boot}"
+            cat > main/ProvisionSecrets.h <<EOF
+          #pragma once
+          #define FACTORY_MQTT_HOST  "${HOST}"
+          #define FACTORY_MQTT_PORT  8883
+          #define FACTORY_MQTT_USER  "${USER}"
+          #define FACTORY_MQTT_PASS  "${FACTORY_MQTT_PASS}"
+          #define FACTORY_CLAIM_SALT "${FACTORY_CLAIM_SALT}"
+          EOF
+            echo "ProvisionSecrets.h generated from GitHub Secrets."
+          else
+            echo "No provisioning secrets set; compiling without factory bootstrap credentials."
+          fi
+
       - name: Compile & package firmware .bin
         run: |
           mkdir -p build_out dist_fw

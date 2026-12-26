@@ -344,6 +344,10 @@ fun SystemScreen(vm: MochiViewModel) {
                         color = MochiMuted,
                         fontSize = 11.sp
                     )
+                    OutlinedButton(
+                        onClick = { vm.replayAppOnboarding() },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Replay App Setup Wizard", fontSize = 12.sp) }
 
                     if (vm.statsForNerds) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -470,6 +474,11 @@ fun SystemScreen(vm: MochiViewModel) {
                             modifier = Modifier.weight(1.3f)
                         ) { Text("Save & Sync to QBit", fontSize = 11.sp) }
                     }
+                    Button(
+                        onClick = { vm.resetCloudAccount() },
+                        colors = ButtonDefaults.buttonColors(containerColor = MochiRed),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Reset Cloud Account", fontSize = 12.sp) }
                     if (vm.statsForNerds) {
                         Text(
                             text = "Saves on phone & syncs enabled state to ESP32 over LAN. Disabling frees ~45 KB TLS RAM.",
