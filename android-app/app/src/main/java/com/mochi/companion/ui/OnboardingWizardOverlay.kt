@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -255,41 +256,38 @@ fun OnboardingWizardOverlay(vm: MochiViewModel) {
                             }
                         }
 
-                        val activePick = pickedNet
-                        AnimatedVisibility(visible = activePick != null || showManualWifi) {
+                        AnimatedVisibility(visible = showManualWifi) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (activePick == null) {
-                                    OutlinedTextField(
-                                        value = manualSsid,
-                                        onValueChange = { manualSsid = it },
-                                        label = { Text("Wi-Fi SSID") },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                }
-                                if (activePick == null || !activePick.open) {
-                                    OutlinedTextField(
-                                        value = wifiPass,
-                                        onValueChange = { wifiPass = it },
-                                        label = { Text("Password for ${activePick?.ssid ?: "network"}") },
-                                        singleLine = true,
-                                        visualTransformation = if (wifiShowPass) VisualTransformation.None else PasswordVisualTransformation(),
-                                        trailingIcon = {
-                                            IconButton(onClick = { wifiShowPass = !wifiShowPass }) {
-                                                Icon(
-                                                    if (wifiShowPass) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                                    contentDescription = "Toggle password"
-                                                )
-                                            }
-                                        },
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                }
+                                OutlinedTextField(
+                                    value = manualSsid,
+                                    onValueChange = { manualSsid = it },
+                                    label = { Text("Wi-Fi SSID") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                OutlinedTextField(
+                                    value = wifiPass,
+                                    onValueChange = { wifiPass = it },
+                                    label = { Text("Password") },
+                                    singleLine = true,
+                                    visualTransformation = if (wifiShowPass) VisualTransformation.None else PasswordVisualTransformation(),
+                                    trailingIcon = {
+                                        IconButton(onClick = { wifiShowPass = !wifiShowPass }) {
+                                            Icon(
+                                                if (wifiShowPass) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                                contentDescription = "Toggle password"
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
                                 Button(
                                     onClick = {
-                                        val ssid = activePick?.ssid ?: manualSsid.trim()
+                                        val ssid = manualSsid.trim()
                                         if (ssid.isNotEmpty()) {
-                                            vm.addWifiNetwork(ssid, if (activePick?.open == true) "" else wifiPass, reboot = true)
+                                            vm.addWifiNetwork(ssid, wifiPass, reboot = true)
+                                            manualSsid = ""
+                                            wifiPass = ""
                                             step = 2
                                         }
                                     },
@@ -475,5 +473,56 @@ fun OnboardingWizardOverlay(vm: MochiViewModel) {
                 }
             }
         }
+    }
+
+    val dialogNet = pickedNet
+    if (dialogNet != null) {
+        AlertDialog(
+            onDismissRequest = { pickedNet = null },
+            containerColor = MochiCard,
+            title = { Text("Connect to ${dialogNet.ssid}", color = MochiText, fontSize = 16.sp) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (dialogNet.open) {
+                        Text("Open network (no password needed).", color = MochiMuted, fontSize = 12.sp)
+                    } else {
+                        OutlinedTextField(
+                            value = wifiPass,
+                            onValueChange = { wifiPass = it },
+                            label = { Text("Password") },
+                            singleLine = true,
+                            visualTransformation = if (wifiShowPass) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingIcon = {
+                                IconButton(onClick = { wifiShowPass = !wifiShowPass }) {
+                                    Icon(
+                                        if (wifiShowPass) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                        contentDescription = "Toggle password"
+                                    )
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    Text(
+                        "QBit will save this network, reboot, and reconnect on your Wi-Fi.",
+                        color = MochiMuted,
+                        fontSize = 11.sp
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    vm.addWifiNetwork(dialogNet.ssid, if (dialogNet.open) "" else wifiPass, reboot = true)
+                    pickedNet = null
+                    wifiPass = ""
+                    step = 2
+                }) { Text("Connect QBit & Continue", fontSize = 12.sp) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pickedNet = null }) {
+                    Text("Cancel", fontSize = 12.sp)
+                }
+            }
+        )
     }
 }

@@ -26,6 +26,7 @@ constexpr uint32_t TAP_WINDOW_MS       = 480UL;
 constexpr uint32_t MENU_OPEN_WAIT_MS   = 1800UL; // Generous window after 1st tap to lift & hold
 constexpr uint32_t TAP4_FALLBACK_MS    = 10000UL;
 constexpr uint32_t INACTIVITY_TIMEOUT  = 60000UL;
+constexpr uint32_t SETUP_WAIT_TIMEOUT  = 300000UL; // 5 min for APK download / Play Protect / QR scan
 constexpr float    PI_F                = 3.1415926f;
 
 int16_t clampI16(int16_t v, int16_t lo, int16_t hi) {
@@ -682,11 +683,16 @@ void TutorialEngine::updateAndRender(U8G2& display, uint32_t nowMs) {
                           ? static_cast<uint32_t>(nowMs - pressDownMs_)
                           : 0UL;
 
-    // Inactivity auto-exit safety on interactive steps
+    // Inactivity auto-exit safety on interactive steps (5 min on download/QR screens)
     if (stage_ != Stage::BOOT_SPARK && stage_ != Stage::BOOT_AWAKEN &&
         stage_ != Stage::BOOT_GREET && stage_ != Stage::CELEB &&
         stage_ != Stage::DONE_CELEB && stage_ != Stage::IDLE) {
-        if (static_cast<uint32_t>(nowMs - lastActivityMs_) >= INACTIVITY_TIMEOUT) {
+        uint32_t maxIdle = (stage_ == Stage::STEP_GET_APP ||
+                            stage_ == Stage::STEP_WIFI_QR ||
+                            stage_ == Stage::STEP_OPEN_APP)
+                               ? SETUP_WAIT_TIMEOUT
+                               : INACTIVITY_TIMEOUT;
+        if (static_cast<uint32_t>(nowMs - lastActivityMs_) >= maxIdle) {
             finish(false, nowMs);
             return;
         }
@@ -929,6 +935,7 @@ void TutorialEngine::updateAndRender(U8G2& display, uint32_t nowMs) {
             if (ap) {
                 uint8_t staCount = (apStationCountFn_ != nullptr) ? apStationCountFn_() : 0U;
                 if (staCount > 0U && t >= 400UL) {
+                    writeDoneFlag(true); // Mark intro complete so Wi-Fi reboot boots straight to STA
                     celebrate("PHONE LINKED!", 1, Stage::STEP_OPEN_APP, 1200UL, nowMs);
                     break;
                 }

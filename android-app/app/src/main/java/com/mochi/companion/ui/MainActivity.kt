@@ -230,10 +230,11 @@ fun MochiCompanionApp(vm: MochiViewModel) {
             }
         }
 
+        if (vm.showOnboardingWizard) {
+            OnboardingWizardOverlay(vm)
+        }
         if (!splashDone) {
             QBitSplashOverlay(onFinished = { splashDone = true })
-        } else if (vm.showOnboardingWizard) {
-            OnboardingWizardOverlay(vm)
         }
     }
 }

@@ -1318,7 +1318,7 @@ void WebPortal::initCloudConfig() {
     rebuildCloudTopics();
     awaitProvision_ = (cloudUser_[0] == '\0' &&
                        FACTORY_MQTT_PASS[0] != '\0' &&
-                       (cloudEnabled_ || !prefs_.isKey("cldOn")));
+                       cloudEnabled_);
 }
 
 void WebPortal::computeClaimCode() {
@@ -1620,17 +1620,17 @@ void WebPortal::handleCloudReset() {
     strncpy(cloudHost_, FACTORY_MQTT_HOST, sizeof(cloudHost_) - 1);
     cloudHost_[sizeof(cloudHost_) - 1] = '\0';
     cloudPort_    = FACTORY_MQTT_PORT;
-    cloudEnabled_ = true;
+    cloudEnabled_ = false;
 
     prefs_.remove("cldUser");
     prefs_.remove("cldPass");
     prefs_.putString("cldHost", cloudHost_);
     prefs_.putUShort("cldPort", cloudPort_);
-    prefs_.putBool("cldOn", true);
+    prefs_.putBool("cldOn", false);
 
-    awaitProvision_    = (FACTORY_MQTT_PASS[0] != '\0');
+    awaitProvision_    = false;
     tlsClient_.stop();
-    nextCloudRetryMs_  = millis() + 500UL;
+    nextCloudRetryMs_  = 0;
     cloudRetryDelayMs_ = 5000UL;
 
     engine_.showBannerText("CLOUD RESET!", 2000);
@@ -1668,6 +1668,13 @@ void WebPortal::handleWifiSave() {
     }
     prefs_.putString("wPref", ssid);
     prefs_.putBool("wifiOn", true);
+    {
+        Preferences tutPrefs;
+        if (tutPrefs.begin("mochitut", false)) {
+            tutPrefs.putBool("done", true);
+            tutPrefs.end();
+        }
+    }
     server_.sendHeader("Connection", "close");
     server_.send(200, "text/plain", "saved, rebooting");
     rebootAtMs_ = millis() + 800UL;
@@ -1820,6 +1827,20 @@ void WebPortal::handleWifiAdd() {
     }
     prefs_.putString("wPref", ssid);
     prefs_.putBool("wifiOn", true);
+    {
+        // Mark tutorial done so post-provisioning reboot connects straight to home Wi-Fi
+        Preferences tutPrefs;
+        if (tutPrefs.begin("mochitut", false)) {
+            tutPrefs.putBool("done", true);
+            tutPrefs.end();
+        }
+    }
+    if (isApMode_ && cloudUser_[0] == '\0') {
+        // Wake bootstrap MQTT on next boot so zero-touch /claim completes automatically
+        prefs_.putString("cldHost", FACTORY_MQTT_HOST);
+        prefs_.putUShort("cldPort", FACTORY_MQTT_PORT);
+        prefs_.putBool("cldOn", true);
+    }
     server_.sendHeader("Connection", "close");
     if (isApMode_) {
         char json[280];
