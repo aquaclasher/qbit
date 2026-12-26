@@ -323,7 +323,7 @@ void EmotionEngine::triggerGentleWake() {
     feedStage_            = 0;
     pendingEmotionSwitch_ = false;
     specialAnim_          = SpecialAnim::WAKE_YAWN;
-    specialStage_         = 1; // 1=stir(0..550), 2=yawn(550..1650), 3=groggy blink(1650..2150), 4=happy(2150..3100)
+    specialStage_         = 1; // 1=stir(0..550), 2=yawn(550..1650), 3=groggy blink(1650..3000), 4=happy(3000..4850)
     specialStartMs_       = lastUpdateMs_;
     specialUntilMs_       = lastUpdateMs_ + 550UL;
     applyEmotionDirect(EmotionID::SLEEPY);
@@ -807,21 +807,21 @@ void EmotionEngine::update(uint32_t nowMs) {
                     specialUntilMs_ = nowMs + 1100UL;
                     showBannerText("YAAWN~", 1050, false);
                 } else if (specialStage_ == 2) {
-                    // Phase 3: Groggy open & slow double blink (1650..2250ms)
+                    // Phase 3: Groggy open & slow double blink (1650..3000ms)
                     specialStage_   = 3;
-                    specialUntilMs_ = nowMs + 600UL;
+                    specialUntilMs_ = nowMs + 1350UL;
                     applyEmotionDirect(EmotionID::IDLE);
                     triggerBlink();
                     doubleBlinkPending_ = true;
                     headTiltDir_        = 1;
-                    headTiltUntilMs_    = nowMs + 700UL;
+                    headTiltUntilMs_    = nowMs + 1250UL;
                 } else if (specialStage_ == 3) {
-                    // Phase 4: Bright cheerful morning wake (2250..3350ms)
+                    // Phase 4: Bright cheerful morning wake (3000..4850ms)
                     specialStage_   = 4;
-                    specialUntilMs_ = nowMs + 1100UL;
+                    specialUntilMs_ = nowMs + 1850UL;
                     headTiltDir_    = 0;
                     applyEmotionDirect(EmotionID::HAPPY);
-                    showBannerText("MORNING!", 1050, false);
+                    showBannerText("MORNING!", 1750, false);
                 } else {
                     specialAnim_  = SpecialAnim::NONE;
                     specialStage_ = 0;
@@ -1255,9 +1255,12 @@ void EmotionEngine::composeRenderEyes(uint32_t nowMs) {
             renderEyes_.right.width  = toFixed(28);
             renderMouth_.centerY    -= lift / 2;
         } else if (specialStage_ == 3) {
-            // Groggy half-open wake glance
-            renderEyes_.left.topEyelidCover  = 70;
-            renderEyes_.right.topEyelidCover = 70;
+            // Groggy half-open wake glance easing lids open smoothly
+            uint16_t gp = (el > 1650U) ? (el - 1650U) : 0;
+            if (gp > 1350U) gp = 1350U;
+            uint8_t lid = static_cast<uint8_t>(95U - (gp * 75U) / 1350U);
+            renderEyes_.left.topEyelidCover  = lid;
+            renderEyes_.right.topEyelidCover = lid;
         }
     } else if (specialAnim_ == SpecialAnim::KARAOKE) {
         // Rhythmic head-bop bounce & sway to the beat!
