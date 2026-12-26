@@ -521,6 +521,9 @@ void WebPortal::startWifiStack(bool silentScreen) {
         Serial.print(F("Connecting to Wi-Fi: "));
         Serial.println(ssids[chosenIdx]);
         WiFi.begin(ssids[chosenIdx].c_str(), passes[chosenIdx].c_str());
+        // Apply TX power & disable sleep AFTER WiFi.begin() so SuperMini doesn't brownout/self-jam at 19.5 dBm
+        WiFi.setTxPower(wifiLowPwr_ ? WIFI_POWER_8_5dBm : WIFI_POWER_19_5dBm);
+        WiFi.setSleep(false);
 
         uint32_t startMs = millis();
         while (WiFi.status() != WL_CONNECTED &&
@@ -528,6 +531,10 @@ void WebPortal::startWifiStack(bool silentScreen) {
             delay(150);
         }
         connected = (WiFi.status() == WL_CONNECTED);
+        if (!connected) {
+            Serial.printf("Wi-Fi connect failed (status=%d), starting SoftAP\n",
+                          static_cast<int>(WiFi.status()));
+        }
     }
 
     if (connected) {

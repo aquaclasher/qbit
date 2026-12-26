@@ -16,12 +16,12 @@
   constexpr uint32_t SERIAL_BAUD       = 115200UL;
 
   // Wireless WebApp & Dual OTA Settings
-  constexpr const char* FIRMWARE_VERSION        = "3.5.2";
+  constexpr const char* FIRMWARE_VERSION        = "3.5.3";
   constexpr uint8_t     CPU_FREQ_MHZ            = 80;              // 80MHz saves battery while keeping 33FPS smooth
   constexpr const char* MDNS_HOSTNAME           = "mochi";         // http://mochi.local
   constexpr const char* AP_SSID                 = "MochiBot-Setup";
   constexpr const char* AP_PASS                 = "mochibot";
-  constexpr uint16_t    WIFI_CONNECT_TIMEOUT_MS = 6000;
+  constexpr uint16_t    WIFI_CONNECT_TIMEOUT_MS = 11000;
   constexpr uint16_t    STREAM_UDP_PORT         = 4210;            // Fast 1-bit OLED frame UDP stream
 #else
   // Fallback for AVR if ever compiled there
