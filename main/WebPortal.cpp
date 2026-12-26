@@ -319,6 +319,8 @@ void WebPortal::begin(bool deferWifiForIntro) {
     float bx           = prefs_.getFloat("mpuBx", 0.0f);
     float by         = prefs_.getFloat("mpuBy", 0.0f);
     float bz         = prefs_.getFloat("mpuBz", 0.0f);
+    float bCal       = prefs_.getFloat("battCal", 1.0f);
+    battery_.setCalFactor(bCal);
 
     String bn = prefs_.getString("botName", "MOCHI");
     bn.trim();
@@ -651,6 +653,23 @@ bool WebPortal::calibrateAndSaveImu() {
     return true;
 }
 
+bool WebPortal::calibrateBatteryAndSave(uint16_t targetMv) {
+    if (targetMv == 0U) {
+        battery_.resetCalibration();
+        prefs_.remove("battCal");
+        engine_.showBannerText("BATT CAL RST", 2000);
+        return true;
+    }
+    float cal = 1.0f;
+    if (!battery_.calibrateToTargetMv(targetMv, cal)) {
+        engine_.showBannerText("NO BATTERY!", 2000);
+        return false;
+    }
+    prefs_.putFloat("battCal", cal);
+    engine_.showBannerText("BATT CAL OK!", 2000);
+    return true;
+}
+
 void WebPortal::markClientActive(uint32_t nowMs) {
     lastClientActiveMs_ = nowMs;
     if (!isApMode_ && wifiEnabled_ && !highPerfWifi_) {
@@ -877,7 +896,7 @@ void WebPortal::buildStatusJson(char* out, size_t outSize) {
         "\"clockActive\":%s,\"botName\":\"%s\",\"userName\":\"%s\","
         "\"modeId\":%u,\"bestJump\":%u,\"bestReflex\":%u,\"bestFlappy\":%u,"
         "\"bestStack\":%u,\"bestBreakout\":%u,\"bestSpace\":%u,"
-        "\"battPresent\":%s,\"battMv\":%u,\"battPct\":%u,\"battState\":\"%s\","
+        "\"battPresent\":%s,\"battMv\":%u,\"battPct\":%u,\"battState\":\"%s\",\"battCal\":%.3f,"
         "\"udpPort\":%u,\"udpRx\":%lu,\"udpLost\":%lu,\"udpBuf\":%u,\"udpBufCap\":%u,"
         "\"pomodoroActive\":%s,\"pomodoroBreak\":%s,\"pomodoroSec\":%lu,\"karaoke\":%s,\"imu\":%s,\"mode\":\"%s\","
         "\"ip\":\"%s\",\"rssi\":%d,\"cpuMhz\":%u,\"heap\":%lu,\"uptime\":%lu,\"fw\":\"%s\","
@@ -909,6 +928,7 @@ void WebPortal::buildStatusJson(char* out, size_t outSize) {
         static_cast<unsigned>(battery_.getVoltageMv()),
         static_cast<unsigned>(battery_.getPercent()),
         battery_.getStateLabel(),
+        static_cast<double>(battery_.getCalFactor()),
         static_cast<unsigned>(STREAM_UDP_PORT),
         static_cast<unsigned long>(games_.getStreamRxCount()),
         static_cast<unsigned long>(games_.getStreamLostCount()),
@@ -1063,6 +1083,16 @@ void WebPortal::executeCommand(const char* cmd,
                 tutorialCb_(armOnly);
             }
             replyMsg = armOnly ? "first boot armed" : "intro started";
+        } else if (strcmp(buf, "battcal") == 0) {
+            uint16_t targetMv = args.get("mv", buf, sizeof(buf))
+                                    ? static_cast<uint16_t>(atoi(buf))
+                                    : 4200U;
+            if (!calibrateBatteryAndSave(targetMv)) {
+                httpCode = 400;
+                replyMsg = "battery not detected";
+            } else {
+                replyMsg = (targetMv == 0U) ? "battery cal reset" : "battery calibrated";
+            }
         } else {
             httpCode = 400;
             replyMsg = "unknown action";

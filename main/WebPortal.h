@@ -40,6 +40,7 @@ public:
     void setFlipAndSave(bool flipped);
     void setImuModeAndSave(ImuMode mode);
     bool calibrateAndSaveImu();
+    bool calibrateBatteryAndSave(uint16_t targetMv);
     void setTutorialCallback(void (*cb)(bool armOnly)) { tutorialCb_ = cb; }
 
 private:

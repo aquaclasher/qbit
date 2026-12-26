@@ -17,6 +17,11 @@ public:
     void notifyLoadChange(uint32_t nowMs);
     void update(uint32_t nowMs);
 
+    void  setCalFactor(float factor);
+    float getCalFactor() const { return calFactor_; }
+    bool  calibrateToTargetMv(uint16_t targetMv, float& outFactor);
+    void  resetCalibration();
+
     bool         isPresent() const { return state_ != BatteryState::NOT_PRESENT; }
     BatteryState getState() const { return state_; }
     const char*  getStateLabel() const;
@@ -28,8 +33,11 @@ private:
     static constexpr uint32_t SAMPLE_PERIOD_MS = 5000UL;
     static constexpr uint32_t LOAD_GUARD_MS    = 15000UL;
     static constexpr uint32_t FULL_HOLD_MS     = 600000UL; // 10 min flat >= 4.18V
+    static constexpr float    CAL_MIN          = 0.85f;
+    static constexpr float    CAL_MAX          = 1.20f;
 
     BatteryState state_;
+    float        calFactor_;
     uint16_t     avgMv_;
     uint16_t     prevMedMv_;
     uint32_t     lastSampleMs_;
@@ -47,6 +55,7 @@ private:
     uint16_t     fullAnchorMv_;
     uint32_t     fullSinceMs_;
 
+    void     sampleRawUnscaledAdc(uint16_t& outUnscaledMv, uint16_t& outIqrMv, uint8_t sampleCount) const;
     void     sampleAdc(uint16_t& outBattMv, uint16_t& outIqrMv) const;
     uint16_t median3() const;
     void     pushHistory(uint16_t mv);

@@ -91,6 +91,8 @@ fun SystemScreen(vm: MochiViewModel) {
     var selectedScanNet by remember { mutableStateOf<ScannedWifiNetwork?>(null) }
     var dialogPass by remember { mutableStateOf("") }
     var dialogShowPass by remember { mutableStateOf(false) }
+    var showBattCalDialog by remember { mutableStateOf(false) }
+    var exactVoltInp by remember { mutableStateOf("") }
 
     LaunchedEffect(st.botName, st.userName, st.contrast, st.demoMs, st.deviceId) {
         if (vm.connected) {
@@ -172,7 +174,7 @@ fun SystemScreen(vm: MochiViewModel) {
                             KvRow(
                                 "Battery mV",
                                 if (!vm.connected || !st.battPresent) "--"
-                                else "${st.battMv} mV"
+                                else "${st.battMv} mV (${"%.3f".format(st.battCal)}x)"
                             )
                             KvRow("CPU / Heap", "${st.cpuMhz} MHz • ${st.heap / 1024} KB free")
                             KvRow(
@@ -287,11 +289,21 @@ fun SystemScreen(vm: MochiViewModel) {
                         }
                     }
 
-                    Button(
-                        onClick = { vm.calibrateImu() },
-                        enabled = vm.connected,
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("Calibrate IMU (Keep Flat)") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { vm.calibrateImu() },
+                            enabled = vm.connected,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Calibrate IMU", fontSize = 12.sp) }
+                        OutlinedButton(
+                            onClick = {
+                                exactVoltInp = ""
+                                showBattCalDialog = true
+                            },
+                            enabled = vm.connected && st.battPresent,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Calibrate Batt", fontSize = 12.sp) }
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -829,6 +841,67 @@ fun SystemScreen(vm: MochiViewModel) {
                         selectedScanNet = null
                     }) { Text("Save Only", fontSize = 12.sp) }
                 }
+            }
+        )
+    }
+
+    if (showBattCalDialog) {
+        val parsedV = exactVoltInp.trim().toFloatOrNull()
+        val exactValid = parsedV != null && parsedV in 3.00f..4.35f
+        AlertDialog(
+            onDismissRequest = { showBattCalDialog = false },
+            containerColor = MochiCard,
+            title = { Text("Calibrate Battery", color = MochiText, fontSize = 16.sp) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Reading: ${"%.2f".format(st.battMv / 1000f)}V (${st.battPct}%)  •  Scale: ${"%.3f".format(st.battCal)}x",
+                        color = MochiCyan,
+                        fontSize = 12.sp
+                    )
+                    Button(
+                        onClick = {
+                            vm.calibrateBatteryFull()
+                            showBattCalDialog = false
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Set as Full (4.20V)", fontSize = 12.sp) }
+                    Text(
+                        "Tap right after the TP4056 LED turns blue (no multimeter needed).",
+                        color = MochiMuted,
+                        fontSize = 11.sp
+                    )
+                    OutlinedTextField(
+                        value = exactVoltInp,
+                        onValueChange = { exactVoltInp = it },
+                        label = { Text("Or Exact Multimeter Voltage (V)") },
+                        placeholder = { Text("e.g. 3.92") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, autoCorrectEnabled = false),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            if (exactValid && parsedV != null) {
+                                vm.calibrateBatteryExactMv((parsedV * 1000f).roundToInt())
+                                showBattCalDialog = false
+                            }
+                        },
+                        enabled = exactValid,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Apply Exact Voltage", fontSize = 12.sp) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showBattCalDialog = false }) {
+                    Text("Close", fontSize = 12.sp)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    vm.resetBatteryCalibration()
+                    showBattCalDialog = false
+                }) { Text("Reset 1.000x", color = MochiMuted, fontSize = 12.sp) }
             }
         )
     }

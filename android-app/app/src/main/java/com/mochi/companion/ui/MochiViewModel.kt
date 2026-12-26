@@ -968,6 +968,15 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
 
     fun calibrateImu() = firePost("/api/calibrate", emptyMap(), "IMU calibrated!")
 
+    fun calibrateBatteryFull() =
+        firePost("/api/action", mapOf("type" to "battcal", "mv" to "4200"), "Battery calibrated to 4.20V (100%)!")
+
+    fun calibrateBatteryExactMv(mv: Int) =
+        firePost("/api/action", mapOf("type" to "battcal", "mv" to mv.toString()), "Battery calibrated to ${"%.2f".format(mv / 1000f)}V!")
+
+    fun resetBatteryCalibration() =
+        firePost("/api/action", mapOf("type" to "battcal", "mv" to "0"), "Battery calibration reset (1.000x)")
+
     fun updateSettings(params: Map<String, String>) {
         firePost("/api/settings", params, "Settings saved")
     }
