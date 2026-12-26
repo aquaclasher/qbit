@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -51,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -69,6 +71,8 @@ import com.mochi.companion.data.TransportMode
 fun OnboardingWizardOverlay(vm: MochiViewModel) {
     val ctx = LocalContext.current
     val isLan = vm.transportMode == TransportMode.LAN
+    val passKeyboard = remember { KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false) }
+    val noAutoCorrect = remember { KeyboardOptions(autoCorrectEnabled = false) }
     var step by remember { mutableIntStateOf(0) }
 
     var pickedNet by remember { mutableStateOf<ScannedWifiNetwork?>(null) }
@@ -263,6 +267,7 @@ fun OnboardingWizardOverlay(vm: MochiViewModel) {
                                     onValueChange = { manualSsid = it },
                                     label = { Text("Wi-Fi SSID") },
                                     singleLine = true,
+                                    keyboardOptions = noAutoCorrect,
                                     modifier = Modifier.fillMaxWidth()
                                 )
                                 OutlinedTextField(
@@ -270,6 +275,7 @@ fun OnboardingWizardOverlay(vm: MochiViewModel) {
                                     onValueChange = { wifiPass = it },
                                     label = { Text("Password") },
                                     singleLine = true,
+                                    keyboardOptions = passKeyboard,
                                     visualTransformation = if (wifiShowPass) VisualTransformation.None else PasswordVisualTransformation(),
                                     trailingIcon = {
                                         IconButton(onClick = { wifiShowPass = !wifiShowPass }) {
@@ -368,6 +374,7 @@ fun OnboardingWizardOverlay(vm: MochiViewModel) {
                             label = { Text("Choose Username") },
                             supportingText = { Text("3-32 letters, numbers, _ or -", fontSize = 11.sp) },
                             singleLine = true,
+                            keyboardOptions = noAutoCorrect,
                             modifier = Modifier.fillMaxWidth()
                         )
                         OutlinedTextField(
@@ -379,6 +386,7 @@ fun OnboardingWizardOverlay(vm: MochiViewModel) {
                             label = { Text("Choose Password") },
                             supportingText = { Text("6+ characters (no colons)", fontSize = 11.sp) },
                             singleLine = true,
+                            keyboardOptions = passKeyboard,
                             visualTransformation = if (cloudShowPass) VisualTransformation.None else PasswordVisualTransformation(),
                             trailingIcon = {
                                 IconButton(onClick = { cloudShowPass = !cloudShowPass }) {
@@ -491,6 +499,7 @@ fun OnboardingWizardOverlay(vm: MochiViewModel) {
                             onValueChange = { wifiPass = it },
                             label = { Text("Password") },
                             singleLine = true,
+                            keyboardOptions = passKeyboard,
                             visualTransformation = if (wifiShowPass) VisualTransformation.None else PasswordVisualTransformation(),
                             trailingIcon = {
                                 IconButton(onClick = { wifiShowPass = !wifiShowPass }) {

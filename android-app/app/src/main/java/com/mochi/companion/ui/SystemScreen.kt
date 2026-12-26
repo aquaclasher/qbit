@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -52,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -70,6 +72,8 @@ fun SystemScreen(vm: MochiViewModel) {
     }
 
     var botNameInp by remember { mutableStateOf(st.botName) }
+    val passKeyboard = remember { KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false) }
+    val noAutoCorrect = remember { KeyboardOptions(autoCorrectEnabled = false) }
     var userNameInp by remember { mutableStateOf(st.userName) }
     var brightness by remember { mutableFloatStateOf(st.contrast.toFloat()) }
     var demoMs by remember { mutableFloatStateOf(st.demoMs.toFloat()) }
@@ -417,6 +421,7 @@ fun SystemScreen(vm: MochiViewModel) {
                         onValueChange = { cldHostInp = it },
                         label = { Text("Broker Host") },
                         singleLine = true,
+                        keyboardOptions = noAutoCorrect,
                         modifier = Modifier.fillMaxWidth()
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -432,6 +437,7 @@ fun SystemScreen(vm: MochiViewModel) {
                             onValueChange = { cldDevIdInp = it },
                             label = { Text("Device ID") },
                             singleLine = true,
+                            keyboardOptions = noAutoCorrect,
                             modifier = Modifier.weight(0.62f)
                         )
                     }
@@ -441,6 +447,7 @@ fun SystemScreen(vm: MochiViewModel) {
                             onValueChange = { cldUserInp = it },
                             label = { Text("Username") },
                             singleLine = true,
+                            keyboardOptions = noAutoCorrect,
                             modifier = Modifier.weight(1f)
                         )
                         OutlinedTextField(
@@ -448,6 +455,7 @@ fun SystemScreen(vm: MochiViewModel) {
                             onValueChange = { cldPassInp = it },
                             label = { Text("Password") },
                             singleLine = true,
+                            keyboardOptions = passKeyboard,
                             visualTransformation = PasswordVisualTransformation(),
                             modifier = Modifier.weight(1f)
                         )
@@ -723,6 +731,7 @@ fun SystemScreen(vm: MochiViewModel) {
                                 onValueChange = { ssidInp = it },
                                 label = { Text("Wi-Fi SSID") },
                                 singleLine = true,
+                                keyboardOptions = noAutoCorrect,
                                 modifier = Modifier.fillMaxWidth()
                             )
                             OutlinedTextField(
@@ -730,6 +739,7 @@ fun SystemScreen(vm: MochiViewModel) {
                                 onValueChange = { passInp = it },
                                 label = { Text("Wi-Fi Password") },
                                 singleLine = true,
+                                keyboardOptions = passKeyboard,
                                 visualTransformation = PasswordVisualTransformation(),
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -783,6 +793,7 @@ fun SystemScreen(vm: MochiViewModel) {
                             onValueChange = { dialogPass = it },
                             label = { Text("Password") },
                             singleLine = true,
+                            keyboardOptions = passKeyboard,
                             visualTransformation = if (dialogShowPass) VisualTransformation.None else PasswordVisualTransformation(),
                             trailingIcon = {
                                 IconButton(onClick = { dialogShowPass = !dialogShowPass }) {

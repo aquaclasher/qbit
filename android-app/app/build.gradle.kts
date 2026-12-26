@@ -9,8 +9,8 @@ android {
     compileSdk = 34
 
     defaultConfig {
-        val mochiVersionName = System.getenv("MOCHI_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "3.5.3"
-        val mochiVersionCode = System.getenv("MOCHI_VERSION_CODE")?.toIntOrNull() ?: 30503
+        val mochiVersionName = System.getenv("MOCHI_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "3.5.4"
+        val mochiVersionCode = System.getenv("MOCHI_VERSION_CODE")?.toIntOrNull() ?: 30504
 
         applicationId = "com.mochi.companion"
         minSdk = 26
