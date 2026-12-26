@@ -35,6 +35,10 @@ class MochiClient {
         .writeTimeout(45000, TimeUnit.MILLISECONDS)
         .build()
 
+    private val scanHttp = http.newBuilder()
+        .readTimeout(12_000, TimeUnit.MILLISECONDS)
+        .build()
+
     private val lanHttpMutex = Mutex()
     private var udpSocket: DatagramSocket? = null
     private var cachedUdpHost: String? = null
@@ -147,6 +151,42 @@ class MochiClient {
                             }
                         }
                         list.toList() to active
+                    }
+                }.onFailure {
+                    cachedHttpIp = null
+                }
+            }
+        }
+
+    suspend fun scanWifiNetworks(host: String): Result<List<ScannedWifiNetwork>> =
+        withContext(Dispatchers.IO) {
+            lanHttpMutex.withLock {
+                runCatching {
+                    val req = Request.Builder()
+                        .url("${resolveHttpBaseUrl(host)}/api/wifi/scan")
+                        .header("Connection", "close")
+                        .get()
+                        .build()
+                    scanHttp.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                        val j = JSONObject(resp.body?.string() ?: "{}")
+                        val arr = j.optJSONArray("networks")
+                        val list = mutableListOf<ScannedWifiNetwork>()
+                        if (arr != null) {
+                            for (i in 0 until arr.length()) {
+                                val o = arr.optJSONObject(i) ?: continue
+                                val ssid = o.optString("ssid", "").trim()
+                                if (ssid.isEmpty()) continue
+                                list.add(
+                                    ScannedWifiNetwork(
+                                        ssid = ssid,
+                                        rssi = o.optInt("rssi", -100),
+                                        open = o.optBoolean("open", false)
+                                    )
+                                )
+                            }
+                        }
+                        list.toList()
                     }
                 }.onFailure {
                     cachedHttpIp = null

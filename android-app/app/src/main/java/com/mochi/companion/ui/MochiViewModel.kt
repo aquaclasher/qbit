@@ -28,6 +28,7 @@ import com.mochi.companion.data.MochiMediaListenerService
 import com.mochi.companion.data.MochiStatus
 import com.mochi.companion.data.OledTint
 import com.mochi.companion.data.ReleaseInfo
+import com.mochi.companion.data.ScannedWifiNetwork
 import com.mochi.companion.data.TransportMode
 import com.mochi.companion.data.VaultItem
 import com.mochi.companion.data.VaultItemType
@@ -130,6 +131,10 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
     var savedWifiSsids by mutableStateOf<List<String>>(emptyList())
         private set
     var activeWifiSsid by mutableStateOf("")
+        private set
+    var scannedWifiNetworks by mutableStateOf<List<ScannedWifiNetwork>>(emptyList())
+        private set
+    var isScanningWifi by mutableStateOf(false)
         private set
 
     // Phone IMU Tilt & Gamepad controller state
@@ -441,6 +446,9 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
                     if (!wasLan) {
                         refreshWifiList()
                         syncCloudFromLanIfEmpty()
+                    } else if (st.mode.equals("AP", ignoreCase = true) && activeWifiSsid.isNotEmpty()) {
+                        activeWifiSsid = ""
+                        refreshWifiList()
                     }
                     ensureCloudRunning()
                 } else {
@@ -539,6 +547,7 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
                 status = st
                 syncDeviceIdFromLan(st)
                 updateTransportSelection()
+                refreshWifiList()
                 ensureCloudRunning()
             } else {
                 consecutivePollFailures = 2
@@ -557,7 +566,7 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
         prefs.oledTint = tint
     }
 
-    fun startLanDiscovery() {
+    fun startLanDiscovery(autoConnectIfOffline: Boolean = true) {
         discoveredDevices = emptyList()
         isDiscovering = true
         discovery.startDiscovery(
@@ -565,13 +574,19 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
                 viewModelScope.launch {
                     val cur = discoveredDevices.toMutableList()
                     if (cur.none { it.host == dev.host && it.serviceName == dev.serviceName }) {
-                        // Float "mochi" mDNS matches to top
-                        if (dev.serviceName.contains("mochi", ignoreCase = true)) {
+                        val isQbit = dev.serviceName.contains("mochi", ignoreCase = true) ||
+                            dev.serviceName.contains("qbit", ignoreCase = true)
+                        if (isQbit) {
                             cur.add(0, dev)
                         } else {
                             cur.add(dev)
                         }
                         discoveredDevices = cur
+                        if (autoConnectIfOffline && isQbit && !lanOnline) {
+                            stopLanDiscovery()
+                            setTargetHost(dev.host)
+                            showToast("Auto-connected to ${dev.serviceName} (${dev.host})")
+                        }
                     }
                 }
             },
@@ -782,8 +797,31 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun scanNearbyWifi() {
+        if (transportMode != TransportMode.LAN) {
+            showToast("Connect to QBit on local Wi-Fi or AP to scan")
+            return
+        }
+        if (isScanningWifi) return
+        viewModelScope.launch {
+            isScanningWifi = true
+            val res = client.scanWifiNetworks(host)
+            isScanningWifi = false
+            res.onSuccess { list ->
+                scannedWifiNetworks = list
+                if (list.isEmpty()) {
+                    showToast("No 2.4 GHz Wi-Fi networks found")
+                } else {
+                    showToast("Found ${list.size} network(s) — tap one to connect")
+                }
+            }.onFailure { err ->
+                showToast(err.message ?: "Wi-Fi scan failed")
+            }
+        }
+    }
+
     fun addWifiNetwork(ssid: String, pass: String, reboot: Boolean) {
-        if (transportMode == TransportMode.CLOUD) {
+        if (transportMode != TransportMode.LAN) {
             showToast("Wi-Fi setup requires local Wi-Fi (LAN)")
             return
         }
@@ -795,8 +833,33 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val res = client.addWifi(host, clean, pass, reboot)
             if (res.isSuccess) {
-                showToast(if (reboot) "Saved $clean — rebooting Mochi..." else "Saved $clean (up to 5 slots)")
-                if (!reboot) refreshWifiList()
+                if (reboot) {
+                    savedWifiSsids = emptyList()
+                    activeWifiSsid = ""
+                    scannedWifiNetworks = emptyList()
+                    lanOnline = false
+                    consecutivePollFailures = 2
+                    client.invalidateUdpHostCache()
+                    if (host == "192.168.4.1") {
+                        prefs.host = "mochi.local"
+                        host = "mochi.local"
+                    }
+                    updateTransportSelection()
+                    showToast("Saved $clean — rebooting QBit & scanning LAN...")
+                    viewModelScope.launch {
+                        delay(4500L)
+                        if (!lanOnline && isAppForeground) {
+                            startLanDiscovery(autoConnectIfOffline = true)
+                        }
+                        delay(9000L)
+                        if (!lanOnline && isAppForeground) {
+                            startLanDiscovery(autoConnectIfOffline = true)
+                        }
+                    }
+                } else {
+                    showToast("Saved $clean (up to 5 slots)")
+                    refreshWifiList()
+                }
             } else {
                 showToast(res.exceptionOrNull()?.message ?: "Failed to save Wi-Fi")
             }
@@ -822,11 +885,25 @@ class MochiViewModel(app: Application) : AndroidViewModel(app) {
     fun saveWifi(ssid: String, pass: String) = addWifiNetwork(ssid, pass, reboot = true)
 
     fun resetWifi() {
-        if (transportMode == TransportMode.CLOUD) {
+        if (transportMode != TransportMode.LAN) {
             showToast("Wi-Fi reset requires local Wi-Fi (LAN)")
             return
         }
-        firePost("/api/wifi/reset", emptyMap(), "Reset to MochiBot-Setup AP")
+        viewModelScope.launch {
+            val res = client.postForm(host, "/api/wifi/reset", emptyMap())
+            if (res.isSuccess) {
+                savedWifiSsids = emptyList()
+                activeWifiSsid = ""
+                scannedWifiNetworks = emptyList()
+                lanOnline = false
+                consecutivePollFailures = 2
+                client.invalidateUdpHostCache()
+                updateTransportSelection()
+                showToast("Reset to MochiBot-Setup AP (connect phone to 192.168.4.1)")
+            } else {
+                showToast(res.exceptionOrNull()?.message ?: "Failed to reset Wi-Fi")
+            }
+        }
     }
 
     fun saveCloudConfigOnPhone(rawCfg: CloudConfig) {

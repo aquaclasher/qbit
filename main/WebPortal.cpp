@@ -353,17 +353,28 @@ void WebPortal::startWifiStack(bool silentScreen) {
 
         uint8_t chosenIdx = 0;
         if (slotCount > 1) {
-            int nFound   = WiFi.scanNetworks(false, false);
-            int bestRssi = -999;
+            String prefSsid = prefs_.getString("wPref", "");
+            prefSsid.trim();
+            int  nFound    = WiFi.scanNetworks(false, false);
+            int  bestRssi  = -999;
+            bool prefFound = false;
             for (int n = 0; n < nFound; ++n) {
                 String cand = WiFi.SSID(n);
                 int rssi = WiFi.RSSI(n);
                 for (uint8_t s = 0; s < slotCount; ++s) {
-                    if (cand == ssids[s] && rssi > bestRssi) {
-                        bestRssi  = rssi;
-                        chosenIdx = s;
+                    if (cand == ssids[s]) {
+                        if (prefSsid.length() > 0 && cand == prefSsid) {
+                            chosenIdx = s;
+                            prefFound = true;
+                            break;
+                        }
+                        if (!prefFound && rssi > bestRssi) {
+                            bestRssi  = rssi;
+                            chosenIdx = s;
+                        }
                     }
                 }
+                if (prefFound) break;
             }
             WiFi.scanDelete();
         }
@@ -605,6 +616,7 @@ void WebPortal::setupRoutes() {
     server_.on("/api/wifi", HTTP_POST, [this]() { markClientActive(millis()); handleWifiSave(); });
     server_.on("/api/wifi/reset", HTTP_POST, [this]() { markClientActive(millis()); handleWifiReset(); });
     server_.on("/api/wifi/list", HTTP_GET, [this]() { markClientActive(millis()); handleWifiList(); });
+    server_.on("/api/wifi/scan", HTTP_GET, [this]() { markClientActive(millis()); handleWifiScan(); });
     server_.on("/api/wifi/add", HTTP_POST, [this]() { markClientActive(millis()); handleWifiAdd(); });
     server_.on("/api/wifi/delete", HTTP_POST, [this]() { markClientActive(millis()); handleWifiDelete(); });
     server_.on(
@@ -1350,7 +1362,9 @@ void WebPortal::handleWifiSave() {
         server_.send(400, "text/plain", "empty ssid");
         return;
     }
+    prefs_.putString("wPref", ssid);
     prefs_.putBool("wifiOn", true);
+    server_.sendHeader("Connection", "close");
     server_.send(200, "text/plain", "saved, rebooting");
     rebootAtMs_ = millis() + 800UL;
 }
@@ -1358,6 +1372,7 @@ void WebPortal::handleWifiSave() {
 void WebPortal::handleWifiReset() {
     prefs_.remove("ssid");
     prefs_.remove("pass");
+    prefs_.remove("wPref");
     for (uint8_t i = 0; i < MAX_WIFI_SLOTS; ++i) {
         char sk[6], pk[6];
         snprintf(sk, sizeof(sk), "w%us", static_cast<unsigned>(i));
@@ -1366,6 +1381,7 @@ void WebPortal::handleWifiReset() {
         prefs_.remove(pk);
     }
     prefs_.putBool("wifiOn", true);
+    server_.sendHeader("Connection", "close");
     server_.send(200, "text/plain", "cleared, rebooting");
     rebootAtMs_ = millis() + 800UL;
 }
@@ -1398,15 +1414,109 @@ void WebPortal::handleWifiList() {
     server_.send(200, "application/json", json);
 }
 
+void WebPortal::handleWifiScan() {
+    // Enable STA side temporarily while keeping SoftAP + phone HTTP alive
+    if (isApMode_ && WiFi.getMode() == WIFI_AP) {
+        WiFi.mode(WIFI_AP_STA);
+        delay(60);
+    }
+
+    int nFound = WiFi.scanNetworks(false, false);
+
+    struct ScanEntry {
+        char ssid[36];
+        int  rssi;
+        bool open;
+    };
+    constexpr uint8_t MAX_SCAN = 12;
+    ScanEntry entries[MAX_SCAN];
+    uint8_t   count = 0;
+
+    for (int i = 0; i < nFound; ++i) {
+        String raw = WiFi.SSID(i);
+        raw.trim();
+        if (raw.length() == 0) continue;
+
+        char safe[36];
+        sanitizeName(raw, safe, sizeof(safe));
+        if (safe[0] == '\0') continue;
+
+        int  rssi = WiFi.RSSI(i);
+        bool open = (WiFi.encryptionType(i) == WIFI_AUTH_OPEN);
+
+        int8_t dup = -1;
+        for (uint8_t j = 0; j < count; ++j) {
+            if (strcmp(entries[j].ssid, safe) == 0) {
+                dup = static_cast<int8_t>(j);
+                break;
+            }
+        }
+        if (dup >= 0) {
+            if (rssi > entries[dup].rssi) {
+                entries[dup].rssi = rssi;
+                entries[dup].open = open;
+            }
+        } else if (count < MAX_SCAN) {
+            strncpy(entries[count].ssid, safe, sizeof(entries[count].ssid) - 1);
+            entries[count].ssid[sizeof(entries[count].ssid) - 1] = '\0';
+            entries[count].rssi = rssi;
+            entries[count].open = open;
+            ++count;
+        } else {
+            // Replace weakest entry if stronger
+            uint8_t minIdx = 0;
+            for (uint8_t j = 1; j < count; ++j) {
+                if (entries[j].rssi < entries[minIdx].rssi) minIdx = j;
+            }
+            if (rssi > entries[minIdx].rssi) {
+                strncpy(entries[minIdx].ssid, safe, sizeof(entries[minIdx].ssid) - 1);
+                entries[minIdx].ssid[sizeof(entries[minIdx].ssid) - 1] = '\0';
+                entries[minIdx].rssi = rssi;
+                entries[minIdx].open = open;
+            }
+        }
+    }
+    WiFi.scanDelete();
+
+    // Sort strongest RSSI first
+    for (uint8_t i = 0; i < count; ++i) {
+        for (uint8_t j = static_cast<uint8_t>(i + 1U); j < count; ++j) {
+            if (entries[j].rssi > entries[i].rssi) {
+                ScanEntry tmp = entries[i];
+                entries[i] = entries[j];
+                entries[j] = tmp;
+            }
+        }
+    }
+
+    String json = "{\"networks\":[";
+    for (uint8_t i = 0; i < count; ++i) {
+        if (i > 0) json += ',';
+        json += "{\"ssid\":\"";
+        json += entries[i].ssid;
+        json += "\",\"rssi\":";
+        json += entries[i].rssi;
+        json += ",\"open\":";
+        json += entries[i].open ? "true" : "false";
+        json += '}';
+    }
+    json += "]}";
+    server_.sendHeader("Connection", "close");
+    server_.send(200, "application/json", json);
+}
+
 void WebPortal::handleWifiAdd() {
     String ssid = server_.arg("ssid");
     String pass = server_.arg("pass");
+    ssid.trim();
     bool reboot = !server_.hasArg("reboot") || (server_.arg("reboot").toInt() != 0);
     if (!addOrUpdateWifiSlot(ssid, pass)) {
         server_.send(400, "text/plain", "empty ssid");
         return;
     }
+    prefs_.putString("wPref", ssid);
     prefs_.putBool("wifiOn", true);
+    server_.sendHeader("Connection", "close");
     server_.send(200, "text/plain", reboot ? "saved, rebooting" : "ok");
     if (reboot) {
         rebootAtMs_ = millis() + 800UL;

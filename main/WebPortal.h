@@ -127,6 +127,7 @@ private:
     void handleWifiSave();
     void handleWifiReset();
     void handleWifiList();
+    void handleWifiScan();
     void handleWifiAdd();
     void handleWifiDelete();
     void handleOtaComplete();

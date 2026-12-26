@@ -24,6 +24,12 @@ data class CloudConfig(
     val forceCloud: Boolean = false
 )
 
+data class ScannedWifiNetwork(
+    val ssid: String,
+    val rssi: Int,
+    val open: Boolean
+)
+
 data class EmotionItem(
     val id: Int,
     val name: String,

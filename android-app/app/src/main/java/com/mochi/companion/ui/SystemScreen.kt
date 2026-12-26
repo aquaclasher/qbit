@@ -22,18 +22,26 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,9 +53,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mochi.companion.BuildConfig
+import com.mochi.companion.data.ScannedWifiNetwork
 import com.mochi.companion.data.TransportMode
 import kotlin.math.roundToInt
 
@@ -73,6 +83,10 @@ fun SystemScreen(vm: MochiViewModel) {
     var cldForceInp by remember { mutableStateOf(vm.cloudConfig.forceCloud) }
     var ssidInp by remember { mutableStateOf("") }
     var passInp by remember { mutableStateOf("") }
+    var showManualWifi by remember { mutableStateOf(false) }
+    var selectedScanNet by remember { mutableStateOf<ScannedWifiNetwork?>(null) }
+    var dialogPass by remember { mutableStateOf("") }
+    var dialogShowPass by remember { mutableStateOf(false) }
 
     LaunchedEffect(st.botName, st.userName, st.contrast, st.demoMs, st.deviceId) {
         if (vm.connected) {
@@ -579,16 +593,19 @@ fun SystemScreen(vm: MochiViewModel) {
             }
         }
 
-        // 6. Multi-SSID Wi-Fi
+        // 6. Multi-SSID Wi-Fi (IoT Scan & Tap-to-Connect)
         item {
             CollapsibleSectionCard(
                 title = "Saved Wi-Fi Networks",
                 badge = "${vm.savedWifiSsids.size}/5"
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (vm.savedWifiSsids.isNotEmpty()) {
+                    if (vm.savedWifiSsids.isEmpty()) {
+                        Text("No saved networks on QBit.", color = MochiMuted, fontSize = 12.sp)
+                    } else {
+                        val isAp = st.mode.equals("AP", ignoreCase = true)
                         vm.savedWifiSsids.forEachIndexed { idx, s ->
-                            val isActive = s == vm.activeWifiSsid && s.isNotEmpty()
+                            val isActive = !isAp && s == vm.activeWifiSsid && s.isNotEmpty()
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -609,37 +626,127 @@ fun SystemScreen(vm: MochiViewModel) {
                         }
                     }
 
-                    OutlinedTextField(
-                        value = ssidInp,
-                        onValueChange = { ssidInp = it },
-                        label = { Text("Wi-Fi SSID") },
-                        singleLine = true,
+                    Button(
+                        onClick = { vm.scanNearbyWifi() },
+                        enabled = vm.transportMode == TransportMode.LAN && !vm.isScanningWifi,
                         modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = passInp,
-                        onValueChange = { passInp = it },
-                        label = { Text("Wi-Fi Password") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = {
-                                vm.addWifiNetwork(ssidInp, passInp, reboot = false)
-                                ssidInp = ""
-                                passInp = ""
-                            },
-                            enabled = vm.transportMode == TransportMode.LAN,
-                            modifier = Modifier.weight(1f)
-                        ) { Text("Add", fontSize = 11.sp) }
-                        Button(
-                            onClick = { vm.addWifiNetwork(ssidInp, passInp, reboot = true) },
-                            enabled = vm.transportMode == TransportMode.LAN,
-                            modifier = Modifier.weight(1f)
-                        ) { Text("Add & Reboot", fontSize = 11.sp) }
+                    ) {
+                        Text(if (vm.isScanningWifi) "Scanning..." else "Scan Nearby Wi-Fi", fontSize = 12.sp)
                     }
+
+                    if (vm.scannedWifiNetworks.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            vm.scannedWifiNetworks.forEach { net ->
+                                val isSaved = vm.savedWifiSsids.contains(net.ssid)
+                                val signalLabel = when {
+                                    net.rssi >= -60 -> "Strong"
+                                    net.rssi >= -72 -> "Good"
+                                    net.rssi >= -82 -> "Fair"
+                                    else -> "Weak"
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MochiBg,
+                                    border = BorderStroke(1.dp, if (isSaved) MochiCyan.copy(alpha = 0.5f) else MochiBorder),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            selectedScanNet = net
+                                            dialogPass = ""
+                                            dialogShowPass = false
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Wifi,
+                                            contentDescription = null,
+                                            tint = if (isSaved) MochiCyan else MochiMuted
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = if (isSaved) "${net.ssid}  •  Saved" else net.ssid,
+                                                color = if (isSaved) MochiCyan else MochiText,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                            Text(
+                                                text = if (vm.statsForNerds) "$signalLabel (${net.rssi} dBm)" else signalLabel,
+                                                color = MochiMuted,
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                        if (net.open) {
+                                            Text("Open", color = MochiGreen, fontSize = 11.sp)
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Lock,
+                                                contentDescription = "Secured",
+                                                tint = MochiMuted
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    TextButton(
+                        onClick = { showManualWifi = !showManualWifi },
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            if (showManualWifi) "Hide Manual Entry" else "Enter SSID Manually",
+                            fontSize = 12.sp,
+                            color = MochiCyan
+                        )
+                    }
+
+                    AnimatedVisibility(visible = showManualWifi) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = ssidInp,
+                                onValueChange = { ssidInp = it },
+                                label = { Text("Wi-Fi SSID") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = passInp,
+                                onValueChange = { passInp = it },
+                                label = { Text("Wi-Fi Password") },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = {
+                                        vm.addWifiNetwork(ssidInp, passInp, reboot = false)
+                                        ssidInp = ""
+                                        passInp = ""
+                                    },
+                                    enabled = vm.transportMode == TransportMode.LAN,
+                                    modifier = Modifier.weight(1f)
+                                ) { Text("Add", fontSize = 11.sp) }
+                                Button(
+                                    onClick = {
+                                        vm.addWifiNetwork(ssidInp, passInp, reboot = true)
+                                        ssidInp = ""
+                                        passInp = ""
+                                    },
+                                    enabled = vm.transportMode == TransportMode.LAN,
+                                    modifier = Modifier.weight(1f)
+                                ) { Text("Add & Reboot", fontSize = 11.sp) }
+                            }
+                        }
+                    }
+
                     Button(
                         onClick = { vm.resetWifi() },
                         enabled = vm.transportMode == TransportMode.LAN,
@@ -649,6 +756,61 @@ fun SystemScreen(vm: MochiViewModel) {
                 }
             }
         }
+    }
+
+    val picked = selectedScanNet
+    if (picked != null) {
+        AlertDialog(
+            onDismissRequest = { selectedScanNet = null },
+            containerColor = MochiCard,
+            title = { Text("Connect to ${picked.ssid}", color = MochiText, fontSize = 16.sp) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (picked.open) {
+                        Text("Open network (no password needed).", color = MochiMuted, fontSize = 12.sp)
+                    } else {
+                        OutlinedTextField(
+                            value = dialogPass,
+                            onValueChange = { dialogPass = it },
+                            label = { Text("Password") },
+                            singleLine = true,
+                            visualTransformation = if (dialogShowPass) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingIcon = {
+                                IconButton(onClick = { dialogShowPass = !dialogShowPass }) {
+                                    Icon(
+                                        imageVector = if (dialogShowPass) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                        contentDescription = "Toggle password visibility"
+                                    )
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    Text(
+                        "QBit will save this network, reboot, and reconnect on your Wi-Fi.",
+                        color = MochiMuted,
+                        fontSize = 11.sp
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    vm.addWifiNetwork(picked.ssid, if (picked.open) "" else dialogPass, reboot = true)
+                    selectedScanNet = null
+                }) { Text("Connect & Reboot", fontSize = 12.sp) }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = { selectedScanNet = null }) {
+                        Text("Cancel", fontSize = 12.sp)
+                    }
+                    TextButton(onClick = {
+                        vm.addWifiNetwork(picked.ssid, if (picked.open) "" else dialogPass, reboot = false)
+                        selectedScanNet = null
+                    }) { Text("Save Only", fontSize = 12.sp) }
+                }
+            }
+        )
     }
 }
 
